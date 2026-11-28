@@ -27,6 +27,7 @@ extern const char k_controller_default[];
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <shellapi.h>
 #include <mmsystem.h>
 #include <mmreg.h>
 #include <dbt.h>
@@ -304,16 +305,18 @@ static std::vector<Disp> displays()
 
 /* ---- the settings ----------------------------------------------------------------- */
 
-static const char *const k_modes[5] = { "cabinet", "dmd", "dmd_device", "ssf", "dof" };
-static const char *const k_mode_labels[5] = { "Cabinet (--cabinet)", "DMD window (--dmd)", "DMD device (--dmd-device)",
-                                              "SSF exciters (--ssf)", "DOF (--dof)" };
+#define MODES 6
+static const char *const k_modes[MODES] = { "cabinet", "dmd", "dmd_device", "ssf", "dof", "backbox" };
+static const char *const k_mode_labels[MODES] = { "Cabinet (--cabinet)", "DMD window (--dmd)", "DMD device (--dmd-device)",
+                                                  "SSF exciters (--ssf)", "DOF (--dof)", "Backbox screen (--backbox, in a cabinet)" };
 static const char *const k_scales[5] = { "sharp", "smooth", "crt", "nearest", "integer" };
 static const char *const k_axes[6] = { "X", "Y", "Z", "RX", "RY", "RZ" };
 
 struct Settings {
-    int mode[5] = {};
+    int mode[MODES] = {};
     int scale = 0, vivid = 0, black_bars = 0, whole = 0, fullscreen = 0;
     int rotation = 0, stretch = 0, display = 0;
+    int bb_display = -1, bb_scale = 1;               /* -1: the first display that is not the playfield's; smooth */
     float fx = 4, roll = 4;
     std::vector<int> keys[KEY_ACTIONS];
     std::string bdev;
@@ -359,7 +362,7 @@ static std::vector<Entry> entries(const Settings &s)
 {
     std::vector<Entry> e;
     auto E = [&](const std::string &f, const char *sec, const char *k, const std::string &v) { e.push_back({ &f, sec, k, v }); };
-    for (int i = 0; i < 5; i++) E(g_ini, "modes", k_modes[i], s.mode[i] ? "1" : "0");
+    for (int i = 0; i < MODES; i++) E(g_ini, "modes", k_modes[i], s.mode[i] ? "1" : "0");
     E(g_ini, "display", "scale", k_scales[s.scale]);
     E(g_ini, "display", "look", s.vivid ? "vivid" : "natural");
     E(g_ini, "display", "bars", s.black_bars ? "black" : "blur");
@@ -368,6 +371,8 @@ static std::vector<Entry> entries(const Settings &s)
     E(g_ini, "cabinet", "rotation", std::to_string(s.rotation * 90));
     E(g_ini, "cabinet", "stretch", s.stretch ? "1" : "0");
     E(g_ini, "cabinet", "playfield_display", std::to_string(s.display));
+    E(g_ini, "cabinet", "backbox_display", std::to_string(s.bb_display));
+    E(g_ini, "cabinet", "backbox_look", k_scales[s.bb_scale]);
     E(g_ini, "ssf", "effects_volume", num(s.fx));
     E(g_ini, "ssf", "rolling_volume", num(s.roll));
     for (int a = 0; a < KEY_ACTIONS; a++) E(g_ctl, "keys", k_actions[a].name, list_text(s.keys[a], true));
@@ -406,7 +411,7 @@ static std::string get(const std::string &f, const char *sec, const char *key, c
 static Settings load()
 {
     Settings s;
-    for (int i = 0; i < 5; i++) s.mode[i] = atoi(get(g_ini, "modes", k_modes[i], "0").c_str()) != 0;
+    for (int i = 0; i < MODES; i++) s.mode[i] = atoi(get(g_ini, "modes", k_modes[i], "0").c_str()) != 0;
     const std::string sc = get(g_ini, "display", "scale", "sharp");
     for (int i = 0; i < 5; i++) if (!strcasecmp(sc.c_str(), k_scales[i])) s.scale = i;
     s.vivid = !strcasecmp(get(g_ini, "display", "look", "natural").c_str(), "vivid");
@@ -416,6 +421,9 @@ static Settings load()
     s.rotation = (atoi(get(g_ini, "cabinet", "rotation", "0").c_str()) / 90) & 3;
     s.stretch = atoi(get(g_ini, "cabinet", "stretch", "0").c_str()) != 0;
     s.display = atoi(get(g_ini, "cabinet", "playfield_display", "0").c_str());
+    s.bb_display = atoi(get(g_ini, "cabinet", "backbox_display", "-1").c_str());
+    const std::string bl = get(g_ini, "cabinet", "backbox_look", "smooth");
+    for (int i = 0; i < 5; i++) if (!strcasecmp(bl.c_str(), k_scales[i])) s.bb_scale = i;
     s.fx = (float)atof(get(g_ini, "ssf", "effects_volume", "4").c_str());
     s.roll = (float)atof(get(g_ini, "ssf", "rolling_volume", "4").c_str());
     for (int a = 0; a < KEY_ACTIONS; a++) {
@@ -603,6 +611,17 @@ static std::string sound_card()
     return out + t;
 }
 
+/* A folder in the file manager */
+static void open_folder(const std::string &dir)
+{
+    const std::string abs = std::filesystem::absolute(dir).string();
+#ifdef _WIN32
+    ShellExecuteA(nullptr, "open", abs.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+#else
+    SDL_OpenURL(("file://" + abs).c_str());
+#endif
+}
+
 static std::atomic<bool> g_setup_running;
 static std::atomic<int> g_setup_runs;  /* finished runs: the card is read again after each */
 
@@ -632,16 +651,16 @@ static void page_modes()
          "What it saves goes into this save folder, never into the game's.");
 
     ImGui::SeparatorText("Every run with a window starts with");
-    const bool helper[5] = { true, true, exists("dmd/build/epicpinball-dmd") || exists("dmd/build/epicpinball-dmd.exe"), true,
-                             exists("dof/build/epicpinball-dof") || exists("dof/build/epicpinball-dof.exe") };
-    const char *why[5] = { nullptr, nullptr, "its helper is not built: " HELPER_BUILD("dmd") " (docs/dmd.md)", nullptr,
-                           "its helper is not built: " HELPER_BUILD("dof") " (docs/cabinet-feedback.md)" };
-    for (int i = 0; i < 5; i++) {
+    const bool helper[MODES] = { true, true, exists("dmd/build/epicpinball-dmd") || exists("dmd/build/epicpinball-dmd.exe"), true,
+                                 exists("dof/build/epicpinball-dof") || exists("dof/build/epicpinball-dof.exe"), true };
+    const char *why[MODES] = { nullptr, nullptr, "its helper is not built: " HELPER_BUILD("dmd") " (docs/dmd.md)", nullptr,
+                               "its helper is not built: " HELPER_BUILD("dof") " (docs/cabinet-feedback.md)", nullptr };
+    for (int i = 0; i < MODES; i++) {
         bool on = g_s.mode[i];
         if (ImGui::Checkbox(k_mode_labels[i], &on)) g_s.mode[i] = on;
         if (!helper[i]) { ImGui::SameLine(); ImGui::TextColored({ 1, 0.6f, 0.2f, 1 }, "%s", why[i]); }
     }
-    ImGui::TextDisabled("For one run without one: --no-cabinet, --no-dmd, --no-dmd-device, --no-ssf, --no-dof");
+    ImGui::TextDisabled("For one run without one: --no-cabinet, --no-dmd, --no-dmd-device, --no-ssf, --no-dof, --no-backbox");
 
     ImGui::SeparatorText("Picture");
     ImGui::SetNextItemWidth(200);
@@ -675,6 +694,32 @@ static void page_modes()
         }
         ImGui::EndCombo();
     }
+
+    ImGui::SeparatorText("Backbox");
+    ImGui::SetNextItemWidth(400);
+    if (g_s.bb_display < 0) snprintf(cur, sizeof cur, "the first that is not the playfield's");
+    else if (g_s.bb_display < (int)ds.size()) {
+        const Disp &d = ds[g_s.bb_display];
+        snprintf(cur, sizeof cur, "%d: %s %dx%d", g_s.bb_display, d.name.c_str(), d.w, d.h);
+    } else snprintf(cur, sizeof cur, "%d: (not connected)", g_s.bb_display);
+    if (ImGui::BeginCombo("Backbox display", cur)) {
+        if (ImGui::Selectable("the first that is not the playfield's", g_s.bb_display < 0)) g_s.bb_display = -1;
+        for (int i = 0; i < (int)ds.size(); i++) {
+            snprintf(cur, sizeof cur, "%d: %s %dx%d at %d,%d", i, ds[i].name.c_str(), ds[i].w, ds[i].h, ds[i].x, ds[i].y);
+            if (ImGui::Selectable(cur, g_s.bb_display == i)) g_s.bb_display = i;
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::SetNextItemWidth(200);
+    ImGui::Combo("Backbox scaling", &g_s.bb_scale, k_scales, 5);
+    if (ImGui::Button("Your own pictures...", ImVec2(220, 0))) {
+        const std::string dir = g_save + "/backbox";
+        make_dir(dir.c_str());
+        open_folder(dir);
+    }
+    help("Each table's own art is cut from its playfield. A picture of yours takes its place: table1.png to "
+         "table13.png in this folder (PNG, JPG or BMP), and title.png for PINBALL's menus. The scoreboard (or DMD) "
+         "window sits at the backbox's foot unless you have moved it.");
 }
 
 static int g_capture_key = -1, g_capture_button = -1;     /* the action waiting for a key or button */

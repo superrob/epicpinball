@@ -206,21 +206,28 @@ void autostart_begin_map(const MenusMap *m, uint16_t load_seg)
     machine_fast(1);
 }
 
-void autostart_begin(const LiftedImage *img, uint16_t load_seg)
+int autostart_map_load(const LiftedImage *img, MenusMap *m, const char **why)
 {
-    if (!want) return;
     static char text[2048];
-    MenusMap m;
-    const char *why = "";
     FILE *f = fopen("work/feedback/pin.map", "rb");
-    if (!f) fatal("--table: no work/feedback/pin.map. Run tools/feedback_map.py");
+    if (!f) { *why = "no work/feedback/pin.map"; return 0; }
     size_t n = fread(text, 1, sizeof text - 1, f);
     fclose(f);
     text[n] = 0;
-    if (!autostart_map_parse(text, &m, &why))
-        fatal("--table: work/feedback/pin.map: %s. Run tools/feedback_map.py", why);
-    if (!img || strcmp(img->name, "pin") || img->size != m.size || img->fnv != m.fnv)
-        fatal("--table: work/feedback/pin.map is of another PINBALL.EXE. Run tools/feedback_map.py");
+    if (!autostart_map_parse(text, m, why)) return 0;
+    if (!img || strcmp(img->name, "pin") || img->size != m->size || img->fnv != m->fnv) {
+        *why = "work/feedback/pin.map is of another PINBALL.EXE";
+        return 0;
+    }
+    return 1;
+}
+
+void autostart_begin(const LiftedImage *img, uint16_t load_seg)
+{
+    if (!want) return;
+    MenusMap m;
+    const char *why = "";
+    if (!autostart_map_load(img, &m, &why)) fatal("--table: %s. Run tools/feedback_map.py", why);
     autostart_begin_map(&m, load_seg);
 }
 

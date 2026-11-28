@@ -44,6 +44,8 @@ typedef struct {
     char sub_fn[SUB_FNS][24];         /* the table screen's rules, options */
 } MenusMap;
 int  autostart_map_parse(const char *text, MenusMap *m, const char **why);
+/* work/feedback/pin.map, for this PINBALL.EXE: 0 with why if it is missing, wrong or of another copy */
+int  autostart_map_load(const LiftedImage *img, MenusMap *m, const char **why);
 void autostart_begin_map(const MenusMap *m, uint16_t load_seg);
 /* Where table `table` (1-13) is in the list: how many installed tables come
  * before it, or -1 when it is not installed. present: a word a table, 1 if so */

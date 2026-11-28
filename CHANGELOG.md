@@ -7,6 +7,20 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **A backbox screen** (`--backbox`, with `--cabinet`; `backbox` in
+  `[modes]`): a third window filling the backbox's display, the scoreboard or
+  DMD at its foot unless placed. On a table it shows the table's own art --
+  Epic Pinball has no backglass, so the centrepiece of its playfield, chosen
+  per table, taken from video memory once drawn, without the table's messages,
+  and grown to the screen's shape -- and in PINBALL's main menu the Epic
+  Pinball title, taken from that menu. `saves/backbox/table1.png` ..
+  `table13.png` and `title.png` (PNG, JPG, BMP; stb_image) replace them. It
+  flashes with the table's events, through a second feedback sink beside
+  DOF's: ramps, lanes, skill shots, awards; three pulses on a jackpot; a slow
+  pulse through multiball; dark while tilted. `--backbox-display N`,
+  `[cabinet] backbox_display` and `backbox_look`; the settings tool sets
+  them and opens the pictures' folder. Headless shots write
+  `NAME-backbox.bmp`. Eight conformance checks.
 - **`SETUP.EXE` lifted** (Borland C++), with `HELPME.EXE` (Turbo Pascal), which
   its Instructions run: `--setup`, or *Choose with SETUP* in the settings tool,
   opens the game's own sound-card menu in a window. Card, port, IRQ, DMA and

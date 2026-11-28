@@ -113,6 +113,8 @@ stretch=0             ; 1: a table fills its display; F5 writes it
 playfield_display=0
 score_window=1920,0,1280,116
 dmd_window=1920,0,1024,256  ; with --dmd: the DMD window's place
+backbox_display=-1    ; with --backbox: its display; -1 the first that is not the playfield's
+backbox_look=smooth   ; its scaling: sharp, smooth, crt, nearest, integer
 ; hide_messages=USE UP/DOWN ARROW KEYS TO|PRESS SPACE TO BEGIN   ; replaces the list; empty: hide none
 ```
 
@@ -123,6 +125,50 @@ are not written. Cabinet runs leave the ordinary window's settings alone
 in one. The keys and the pad work whichever window has the focus, and closing
 either quits. F6 is a keyboard key: `controller.ini` presses the game's keys
 and cannot press it.
+
+### The backbox
+
+```sh
+./epicpinball.sh --cabinet --backbox
+```
+
+A third window, filling the backbox's display (by default the first that is
+not the playfield's; `--backbox-display N` or `backbox_display`). It shows:
+
+- **In PINBALL's main menu:** the Epic Pinball title, the band at the top of
+  that menu, taken the first time the menu is up. Black before (the intro).
+- **On a table:** the table's own art. Epic Pinball has no backglass, so it is
+  the centrepiece of the table's playfield (table 1's android and its SUPER
+  ANDROID, table 13's lion and AFRICAN SAFARI), taken from the table's page
+  once it has been drawn and has faded in, without the messages the table
+  writes over it. The part kept is chosen per table and grows to the
+  window's shape: on a 16:9 screen it is the playfield's full width. Table 8
+  (Enigma) has little more than its marble there. The art stays after the
+  table ends, until the main menu.
+- **Your own picture** in its place, if there is one:
+  `saves/backbox/table1.png` to `table13.png`, and `title.png` for the menus
+  (PNG, JPG or BMP), fitted to the screen with black round it. The settings
+  tool's *Your own pictures...* opens that folder.
+
+It flashes with the table's events, the same ones DOF gets (so the table's
+feedback map, `tools/feedback_map.py`, has to be there; the demo's never):
+
+| Event | The backbox |
+|---|---|
+| a ramp, lanes lit, a skill shot, an award, a bank of targets down, the knocker, a game started | brightens and fades in 0.35 s |
+| jackpot, super jackpot | three pulses, five |
+| multiball | a slow pulse while it lasts |
+| tilt | dark until the next ball (8 s at most) |
+| a drain | dims for 0.4 s |
+
+The scoreboard (or DMD) window goes on top of it, at the backbox's foot as a
+DMD under a backglass, unless it has been placed. In a three-screen cabinet
+place it on its own display as before. On Wayland (`SDL_VIDEODRIVER=wayland`)
+the scoreboard cannot be placed: it opens where the compositor puts it.
+
+With one display there is no backbox, and a line says so. A headless run's
+`--shot-at` writes `NAME-backbox.bmp` beside the playfield, 16:9 or at
+`--present`'s shape.
 
 Solenoids and an analog plunger are set up separately:
 [cabinet feedback](cabinet-feedback.md).

@@ -5,8 +5,8 @@
  *
  *   ms table event on x y a b felt|muted
  *
- * so a scripted run can be checked against what the game did. The sink gets
- * only what a player should feel. An off is never held back.
+ * so a scripted run can be checked against what the game did. The sinks (DOF's,
+ * the backbox's) get only what a player should feel. An off is never held back.
  */
 #include "feedback.h"
 #include <stdio.h>
@@ -39,7 +39,7 @@ static const char *name_of(int e)
 }
 
 static FILE *log_file;
-static const FbSink *out;
+static const FbSink *sinks[2];   /* DOF's (feedback_sink), the backbox's (feedback_also) */
 static char table[16];
 static int muted;
 
@@ -57,16 +57,18 @@ int feedback_log(const char *path)
     return log_file != NULL;
 }
 
-void feedback_sink(const FbSink *sink) { out = sink; }
+void feedback_sink(const FbSink *sink) { sinks[0] = sink; }
+void feedback_also(const FbSink *sink) { sinks[1] = sink; }
 
 void feedback_table(double ms, const char *name, const char *bumpers, const char *features)
 {
     muted = 0;
     if (!name && *table) feedback_event(ms, FB_TABLE_END, 1, (FbDetail){ 0, 0, 0, 0 });
-    if (out) {
-        out->all_off();
-        out->table(name, name ? bumpers : NULL, name ? features : NULL);
-    }
+    for (int i = 0; i < 2; i++)
+        if (sinks[i]) {
+            sinks[i]->all_off();
+            sinks[i]->table(name, name ? bumpers : NULL, name ? features : NULL);
+        }
     snprintf(table, sizeof table, "%s", name ? name : "");
     if (name) feedback_event(ms, FB_TABLE_START, 1, (FbDetail){ 0, 0, 0, 0 });
     if (log_file) fflush(log_file);
@@ -76,7 +78,7 @@ void feedback_mute(int on)
 {
     if (on == muted) return;
     muted = on;
-    if (on && out) out->all_off();
+    for (int i = 0; on && i < 2; i++) if (sinks[i]) sinks[i]->all_off();
 }
 
 void feedback_event(double ms, FbEvent e, int on, FbDetail d)
@@ -84,20 +86,22 @@ void feedback_event(double ms, FbEvent e, int on, FbDetail d)
     if (log_file)
         fprintf(log_file, "%.2f %s %s %d %d %d %d %d %s\n", ms, *table ? table : "-",
                 feedback_name(e), on, d.x, d.y, d.a, d.b, muted ? "muted" : "felt");
-    if (out && e < FB_OUTPUTS && (!on || !muted)) out->event(e, on);
+    for (int i = 0; i < 2; i++)
+        if (sinks[i] && e < FB_OUTPUTS && (!on || !muted)) sinks[i]->event(e, on);
 }
 
 void feedback_all_off(void)
 {
-    if (out) out->all_off();
+    for (int i = 0; i < 2; i++) if (sinks[i]) sinks[i]->all_off();
 }
 
 void feedback_close(void)
 {
-    if (out) {
-        out->all_off();
-        out->table(NULL, NULL, NULL);
-        out = NULL;
-    }
+    for (int i = 0; i < 2; i++)
+        if (sinks[i]) {
+            sinks[i]->all_off();
+            sinks[i]->table(NULL, NULL, NULL);
+            sinks[i] = NULL;
+        }
     if (log_file) { fclose(log_file); log_file = NULL; }
 }

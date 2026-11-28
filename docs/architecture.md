@@ -172,8 +172,15 @@ samples itself.
 
 ```
 lifted game ──read only──► watch.c ──► feedback.c ──► dof_pipe.c ══pipe══► dof/ (GPLv3) ──► libdof ──► board
+                                                   └──► backbox.c (flashes) ──► the backbox window
 joystick axis ──► pad.c ──► plunger.c ──pull + Ctrl flag──► lifted game
 ```
+
+`feedback.c` has two sinks: DOF's and the backbox's (`--backbox`,
+`src/backbox.c`). The backbox also reads video memory, never writing it but
+through `dmd_hide`, which lifts the table's messages off and puts them back:
+a table's page, once settled, is its art, and the top of PINBALL's main menu,
+found where pin.map says the menu counts its frames, is the title.
 
 The tables are one engine at different offsets. `tools/feedback_map.py` finds
 each one's by instruction signatures and writes `work/feedback/epN.map`,

@@ -46,6 +46,7 @@ conformance harness passes 154/154 on Linux.**
 | The `DEMO\` folder's shareware version | not supported |
 | A full game, start to final ball, played by hand | ✅ |
 | Cabinet mode, `--cabinet` (Linux and Windows) | ✅ on a real cabinet, Linux (table 1) and Windows (played), and on virtual displays |
+| A backbox screen, `--backbox` with `--cabinet`: each table's own art, the title in the menus, flashing with the table's events (Linux and Windows) | headless on all 13 tables (Linux, and the Windows build under Wine: the same picture); the window offscreen; not yet on a real cabinet's second screen |
 | Nudging from a cabinet: an accelerometer's shove by how hard, nudge buttons as the game's nudge (`[nudge]`, Linux and Windows) | ✅ on a real cabinet's accelerometer (a Pinscape Pico); by a scripted accelerometer on four tables and a virtual board in a window; nudge buttons not yet on a real board; Windows: a cabinet's accelerometer in play |
 | Cabinet feedback through libdof (`--dof`) and an analog plunger (`[plunger]`), Linux and Windows | ✅ on a real cabinet with a Pinscape Pico, on table 1, with table 1's own events (holes, ramps, targets, jackpots); tables 2-13, each with events of its own, in a sandbox (loopback, a simulated board, a virtual joystick, four hours of `--autoplay` each); Windows: on a cabinet with DirectOutput's files, every table's events on the LED strips of its `Cabinet.xml` (a WemosD1) and its lamps on its Pinscape Pico's button lights, on `--autoplay`, and its coils in play |
 | SSF: the board's sounds on a cabinet's exciters, 7.1 (`--ssf`, Linux and Windows) | ✅ headless on all 13 tables (eight channels measured), and on a cabinet's exciters; Windows: heard in play on a cabinet's exciters |
@@ -53,7 +54,7 @@ conformance harness passes 154/154 on Linux.**
 | Between games with `--cabinet --table N`: initials on the DMD, Start plays again | ✅ on a real cabinet's DMD (Windows); headless on table 1 and in an offscreen window |
 | A 128x32 DMD (`--dmd` in a window, `--dmd-device` on a real DMD through libdmdutil; Linux and Windows) | ✅ on a real cabinet with a ZeDMD, on table 1; all 13 tables headless; `--dmd-device` on Windows: every table on a cabinet's ZeDMD on `--autoplay`, and high-score initials entered on it |
 | The settings tool, `epicpinball-config` (Linux and Windows) | ✅ on a real cabinet (Linux); on Windows: on a cabinet, its pages drawn and the Pinscape Pico read live; its import, *+ press*, calibration and speaker test not yet |
-| **Conformance** ([docs](docs/conformance.md)) | **154/154** on Linux (Windows skips the 11 cabinet checks, and has not run the 10 feedback ones) |
+| **Conformance** ([docs](docs/conformance.md)) | **175/175** on Linux (Windows skips the 11 cabinet and 8 backbox checks, and has not run the 10 feedback ones) |
 
 Everything marked ✅ was seen working in scripted headless runs, which the
 conformance harness repeats. The sound was checked by measurement — a stereo
@@ -78,6 +79,12 @@ off with `--classic`. Details in [docs/remaster.md](docs/remaster.md).
   a window of its own. Messages about keys a cabinet has not got (the help
   screens, PRESS SPACE TO BEGIN) are left out.
   [How to set one up](docs/remaster.md#cabinet-mode).
+- **A backbox** (`--backbox`, with `--cabinet`): the backbox's screen shows
+  the table being played. Epic Pinball has no backglass, so it is the table's
+  own centrepiece cut from its playfield (or a picture of yours,
+  `saves/backbox/table1.png` ...), with the Epic Pinball title in the menus.
+  It flashes with the table's jackpots, ramps and lanes, pulses through
+  multiball and goes dark on a tilt. [How](docs/remaster.md#the-backbox).
 - **Straight to a table** (`--table N`): table N with a one-player game, in
   half a second, for a frontend; quitting the table quits the program, with
   PINBALL saving the high scores as it always does. In a cabinet it plays as
@@ -231,6 +238,8 @@ actions ([docs](docs/cabinet-feedback.md#keys-and-buttons)).
 | `--stretch` | with `--cabinet`: the playfield stretched to fill its display, this run |
 | `--playfield-display N` | with `--cabinet`: the display the playfield fills; they are listed at start |
 | `--score-window X,Y,W,H` | with `--cabinet`: where the scoreboard (or with `--dmd`, the DMD) window goes, this run |
+| `--backbox` | with `--cabinet`: a backbox screen, each table's own art and the title, flashing with the table's events ([docs](docs/remaster.md#the-backbox)) |
+| `--backbox-display N` | with `--backbox`: its display (default: the first that is not the playfield's) |
 | `--setup` | SETUP.EXE, the game's own sound-card menu, in a window: what it saves goes to the save folder |
 | `--table N` | straight to table N (1-13) and a one-player game; quitting it quits the program; with `--cabinet`, initials on the DMD and Start for the next game ([docs](docs/table.md)) |
 | `--ssf` | 7.1 for a cabinet with exciters: the board's sounds on the side (top) and rear (bottom) pairs; `[ssf]` in `epicpinball.ini` sets their volumes ([docs](docs/ssf.md)) |
@@ -238,7 +247,7 @@ actions ([docs](docs/cabinet-feedback.md#keys-and-buttons)).
 | `--dmd` | a 128x32 DMD in a window of its own; in a cabinet, in place of the scoreboard window ([docs](docs/dmd.md)) |
 | `--dmd-device` | the DMD on a real one, any libdmdutil drives (ZeDMD, Pixelcade, PinDMD3, ...; tested with a ZeDMD; PIN2DMD is left out of this build): build `dmd/build.sh` (Windows: `dmd\build.ps1`) first; settings in `saves/dmd/DMDUtil.ini` |
 | `--dof` | DOF events through libdof: build `dof/build.sh` (Windows: `dof\build.ps1`) first; rows in VPinball's DOF files or `saves/directoutputconfig/`; no output limits ([docs](docs/cabinet-feedback.md)) |
-| `--no-cabinet`, `--no-dmd`, `--no-dmd-device`, `--no-ssf`, `--no-dof` | leave a mode out this run that `[modes]` in `epicpinball.ini` turns on (the settings tool sets it; [docs](docs/config.md)) |
+| `--no-cabinet`, `--no-backbox`, `--no-dmd`, `--no-dmd-device`, `--no-ssf`, `--no-dof` | leave a mode out this run that `[modes]` in `epicpinball.ini` turns on (the settings tool sets it; [docs](docs/config.md)) |
 | `--joysticks` | list joysticks, their live axes and buttons pressed, to set up `[plunger]`, `[nudge]` and `[buttons]` in `saves/controller.ini`; the settings tool does it with pictures. On Windows a board may have another name, and its axes are X Y Z RX RY RZ then the sliders |
 | `--feedback-log FILE`, `--plunger-trace "ms:percent,..."`, `--nudge-trace "ms:x,y,..."`, `--nudge-velocity` | testing: what a cabinet would feel; a scripted plunger sensor; a scripted accelerometer, or with `--nudge-velocity` its velocity |
 | `--autoplay`, `--switch-log FILE` | testing: a player that flips at a ball coming down, launches, and starts game after game (with `--table`); each switch colour the ball is handled on and where, and each effect the table plays ([docs](docs/cabinet-feedback.md#finding-a-tables-features)) |
@@ -300,6 +309,7 @@ copy, and `.gitignore` keeps it out of this repository.
 MIT for this repository's code ([LICENSE](LICENSE)), except `dof/` and `dmd/`,
 separate programs under the GPLv3 ([dof/LICENSE](dof/LICENSE),
 [dmd/LICENSE](dmd/LICENSE)), as libdof and libdmdutil are; the game links
-neither. Epic Pinball is commercial
+neither. `third_party/stb_image.h` is Sean Barrett's, public domain or MIT
+(its own choice of the two, at its end). Epic Pinball is commercial
 software; no part of the game, and nothing generated from it, is in this
 repository ([NOTICE](NOTICE)).

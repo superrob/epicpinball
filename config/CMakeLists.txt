@@ -23,7 +23,7 @@ target_include_directories(epicpinball-config PRIVATE . ../src "${PCRECOMP_HOME}
 if(WIN32)
     target_sources(epicpinball-config PRIVATE ../src/dinput_joy.c
         ${imgui_SOURCE_DIR}/backends/imgui_impl_win32.cpp ${imgui_SOURCE_DIR}/backends/imgui_impl_dx11.cpp)
-    target_link_libraries(epicpinball-config PRIVATE d3d11 dxgi d3dcompiler dinput8 dxguid winmm)
+    target_link_libraries(epicpinball-config PRIVATE d3d11 dxgi d3dcompiler dinput8 dxguid winmm shell32)
     # a window, no console; main() as on Linux
     set_target_properties(epicpinball-config PROPERTIES WIN32_EXECUTABLE ON)
     if(MSVC)

@@ -34,6 +34,7 @@
 #include "ini.h"
 #include "keys.h"
 #include "hud.h"
+#include "backbox.h"
 #include <ctype.h>
 #ifdef _WIN32
 #include <windows.h>
@@ -413,6 +414,8 @@ static RECT win_rect;                /* the window's place when not fullscreen *
 static int saved_display, cab_display;
 static RECT saved_score, cab_score;  /* empty: the default place */
 static RECT saved_dmdw;              /* the DMD window's, in a cabinet with --dmd: kept apart, another shape */
+static int cab_bb_display = -1;      /* --backbox's display: [cabinet] backbox_display, --backbox-display; -1 the first spare */
+static Present bb_how = { PRESENT_SMOOTH, 0, 0, 0, 0, 0 };   /* its look: [cabinet] backbox_look */
 static char saved_hide[1024];        /* [cabinet] hide_messages as written, kept when the file is written again */
 static char saved_ssf[15][128];      /* [ssf]: effects_volume, rolling_volume, board_ep1..13 as written; "" unset */
 static const char *const ssf_keys[15] = { "effects_volume", "rolling_volume", "board_ep1", "board_ep2", "board_ep3",
@@ -509,6 +512,8 @@ static void settings_load(void)
         memset(&saved_score, 0, sizeof saved_score);
     if (!host_parse_place(ini_get(ini, "cabinet", "dmd_window", "", v, sizeof v), &saved_dmdw))
         memset(&saved_dmdw, 0, sizeof saved_dmdw);
+    cab_bb_display = atoi(ini_get(ini, "cabinet", "backbox_display", "-1", v, sizeof v));
+    bb_how.mode = mode_by_name(ini_get(ini, "cabinet", "backbox_look", "smooth", v, sizeof v));
     if (g_opt.cabinet) {
         S.rot = saved.rot; S.stretch = saved.stretch; cab_display = saved_display;
         cab_score = g_opt.dmd ? saved_dmdw : saved_score;      /* the second window: the DMD's or the scoreboard's */
@@ -539,11 +544,26 @@ static void settings_args(void)
     if (g_opt.stretch) S.stretch = 1;
     if (g_opt.display) cab_display = atoi(g_opt.display);
     if (g_opt.score_window) host_parse_place(g_opt.score_window, &cab_score);
+    if (g_opt.backbox_display) cab_bb_display = atoi(g_opt.backbox_display);
     if (g_opt.ssf_volumes) {
         double fx = SSF_GAIN, roll = SSF_GAIN;
         if (sscanf(g_opt.ssf_volumes, "%lf,%lf", &fx, &roll) < 1) fprintf(stderr, "--ssf-volumes takes FX,ROLL, e.g. 4,0\n");
         else ssf_volumes(fx < 0 ? 0 : fx, roll < 0 ? 0 : roll);
     }
+}
+
+/* --backbox's display, of n with the playfield on pd: the one asked for, else
+ * the first that is not the playfield's; -1 when there is none to spare */
+static int backbox_display(int n, int pd)
+{
+    if (!backbox_on()) return -1;
+    if (cab_bb_display >= 0 && cab_bb_display < n && cab_bb_display != pd) return cab_bb_display;
+    if (cab_bb_display >= 0)
+        fprintf(stderr, "[backbox] display %d is %s: the first other one\n", cab_bb_display,
+                cab_bb_display == pd ? "the playfield's" : "not there");
+    for (int i = 0; i < n; i++) if (i != pd) return i;
+    fprintf(stderr, "[backbox] one display, the playfield's: no backbox\n");
+    return -1;
 }
 
 /* ---- window ---------------------------------------------------------------- */
@@ -602,6 +622,9 @@ static struct {
     int shown_w, shown_h;
     Present how;
 } board;
+
+/* --backbox's window: a display of its own, under the scoreboard */
+static struct { HWND wnd; int dirty; } bbox;
 
 /* With a real DMD (--dmd-device) the scoreboard is on it: no window for it,
  * unless --dmd asks for the DMD in a window too */
@@ -755,7 +778,7 @@ static LRESULT board_hit(HWND h, LPARAM lp)
 
 static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
-    const int is_board = board.wnd && h == board.wnd;
+    const int is_board = board.wnd && h == board.wnd, is_bbox = bbox.wnd && h == bbox.wnd;
     switch (m) {
     case WM_CLOSE:
         if (is_board && !g_opt.cabinet) { ShowWindow(h, SW_HIDE); return 0; }   /* the game goes on */
@@ -764,11 +787,12 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_PAINT: {
         PAINTSTRUCT ps; BeginPaint(h, &ps); EndPaint(h, &ps);
         if (is_board) board.dirty = 1;
+        else if (is_bbox) bbox.dirty = 1;
         else paint();
         return 0;
     }
     case WM_ERASEBKGND: return 1;
-    case WM_SIZE: if (is_board) board.dirty = 1; break;
+    case WM_SIZE: if (is_board) board.dirty = 1; if (is_bbox) bbox.dirty = 1; break;
     case WM_NCCALCSIZE:                            /* the cabinet's scoreboard: sizing edges, no frame drawn */
         if (is_board && g_opt.cabinet && wp) return 0;
         break;
@@ -815,6 +839,7 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         if (LOWORD(wp) != WA_INACTIVE) pad_load();   /* controller.ini may have been edited */
         break;
     case WM_EXITSIZEMOVE:
+        if (is_bbox) break;
         if (is_board) { if (g_opt.cabinet) board_moved(); }
         else if (!g_opt.cabinet && !is_full && !IsZoomed(h)) { GetWindowRect(h, &win_rect); settings_save(); }
         break;
@@ -946,15 +971,26 @@ static void cabinet_open(HINSTANCE hi)
         placed = 0;
     }
     int bd = ndisplays > 1 ? (pd ? 0 : 1) : pd;    /* a display of its own, if there is one */
+    const int bbd = backbox_display(ndisplays, pd);
+    if (bbd >= 0) bd = bbd;                        /* with a backbox: on it, at its foot, as a DMD under a backglass */
     if (!placed) {
         const RECT b = displays[bd].r;
         int bw = b.right - b.left, bh = b.bottom - b.top;
         int w = bw < 960 ? bw : 960, h = g_opt.dmd ? w / 4 : w * 29 / 320;
         r.left = b.left + (bw - w) / 2;
-        r.top = ndisplays > 1 ? b.top + (bh - h) / 2 : b.top;
+        r.top = bbd >= 0 ? b.bottom - h : ndisplays > 1 ? b.top + (bh - h) / 2 : b.top;
         r.right = r.left + w; r.bottom = r.top + h;
     }
     board.at = r;
+    if (bbd >= 0) {                                /* the backbox: its whole display, under the scoreboard */
+        const RECT b = displays[bbd].r;
+        bbox.wnd = CreateWindowExA(WS_EX_TOOLWINDOW, "epicpinball", "Epic Pinball backbox", WS_POPUP,
+                                   b.left, b.top, b.right - b.left, b.bottom - b.top, NULL, NULL, hi, NULL);
+        if (!bbox.wnd) fatal("the backbox window: error %lu", (unsigned long)GetLastError());
+        fprintf(stderr, "[backbox] on display %d\n", bbd);
+        ShowWindow(bbox.wnd, SW_SHOWNOACTIVATE);
+        bbox.dirty = 1;
+    }
     if (board_wanted()) {
         board.wnd = CreateWindowExA(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, "epicpinball",
                                     g_opt.dmd ? "Epic Pinball DMD" : "Epic Pinball scoreboard", WS_POPUP | WS_THICKFRAME,
@@ -997,6 +1033,14 @@ static void cabinet_present(void)
         memcpy(board.shown, score, bytes);
         board.shown_w = sw; board.shown_h = sh; board.how = how; board.dirty = 0;
         t2 = host_us();
+    }
+    if (bbox.wnd) {
+        RECT c; GetClientRect(bbox.wnd, &c);
+        const uint32_t *px; int w, h;
+        if (c.right > 0 && c.bottom > 0 && (backbox_picture((double)c.right / c.bottom, &px, &w, &h) || bbox.dirty) && px) {
+            show(bbox.wnd, px, w, h, (double)w / h, &bb_how);
+            bbox.dirty = 0;
+        }
     }
     if (t2 - t0 > 1000)
         trace("[present] slow at %llu ms: playfield %u us, scoreboard %u us\n",
@@ -1047,7 +1091,7 @@ static void window_open(void)
 static int window_front(void)
 {
     HWND f = GetForegroundWindow();
-    return f == wnd || (g_opt.cabinet && board.wnd && f == board.wnd);
+    return f == wnd || (g_opt.cabinet && board.wnd && f == board.wnd) || (bbox.wnd && f == bbox.wnd);
 }
 
 /* Messages and the pad */
@@ -1089,6 +1133,7 @@ static void window_close(void)
         settings_save();
         present_close();
         if (board.wnd) DestroyWindow(board.wnd);
+        if (bbox.wnd) DestroyWindow(bbox.wnd);
         DestroyWindow(wnd);
     }
 }
@@ -1109,6 +1154,7 @@ static struct {
     int shown_w, shown_h;
     Present how;
 } board;                             /* --cabinet's scoreboard window */
+static struct { SDL_Window *wnd; int dirty; } bbox;   /* --backbox's: a display of its own, under the scoreboard */
 
 static void open_file(const char *path)
 {
@@ -1332,7 +1378,8 @@ static void cabinet_open(void)
     }
     const char *driver = SDL_GetCurrentVideoDriver();
     board.x11 = driver && !strcmp(driver, "x11");
-    board.fills = !board.x11 && n > 1;
+    const int bbd = backbox_display(n, pd);
+    board.fills = !board.x11 && n > 1 && bbd < 0;   /* with a backbox, that display is the backbox's */
     if (!board.x11)
         fprintf(stderr, "[cabinet] video driver %s: the scoreboard cannot be placed or kept on top (X11 can)%s\n",
                 driver ? driver : "?", board.fills ? ": it fills a display of its own" : "");
@@ -1345,12 +1392,13 @@ static void cabinet_open(void)
         placed = 0;
     }
     int bd = n > 1 ? (pd ? 0 : 1) : pd;              /* a display of its own, if there is one */
+    if (bbd >= 0) bd = bbd;                          /* with a backbox: on it, at its foot, as a DMD under a backglass */
     if (!placed) {
         SDL_Rect b = { 0, 0, 960, 87 };
         SDL_GetDisplayBounds(bd, &b);
         int w = b.w < 960 ? b.w : 960, h = g_opt.dmd ? w / 4 : w * 29 / 320;
         r.left = b.x + (b.w - w) / 2;
-        r.top = n > 1 ? b.y + (b.h - h) / 2 : b.y;
+        r.top = bbd >= 0 ? b.y + b.h - h : n > 1 ? b.y + (b.h - h) / 2 : b.y;
         r.right = r.left + w; r.bottom = r.top + h;
     }
     board.at = r;
@@ -1358,6 +1406,17 @@ static void cabinet_open(void)
     const uint32_t flags = SDL_WINDOW_HIDDEN | SDL_WINDOW_BORDERLESS | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
     /* CENTERED_DISPLAY, not UNDEFINED_DISPLAY: sdl2-compat drops the latter's display on Wayland */
     int any = SDL_WINDOWPOS_CENTERED_DISPLAY(bd), there = SDL_WINDOWPOS_CENTERED_DISPLAY(pd);
+    if (bbd >= 0) {                                  /* the backbox: its whole display, made before the scoreboard */
+        SDL_Rect b = { 0, 0, 1280, 720 };
+        SDL_GetDisplayBounds(bbd, &b);
+        const int at = SDL_WINDOWPOS_CENTERED_DISPLAY(bbd);
+        bbox.wnd = SDL_CreateWindow("Epic Pinball backbox", board.x11 ? b.x : at, board.x11 ? b.y : at, b.w, b.h,
+                                    flags | SDL_WINDOW_SKIP_TASKBAR);
+        if (!bbox.wnd || !present_prepare(bbox.wnd)) fatal("SDL backbox window: %s", SDL_GetError());
+        if (SDL_SetWindowFullscreen(bbox.wnd, SDL_WINDOW_FULLSCREEN_DESKTOP))
+            fprintf(stderr, "[backbox] fullscreen: %s\n", SDL_GetError());
+        fprintf(stderr, "[backbox] on display %d\n", bbd);
+    }
     if (board_wanted()) {
         board.wnd = SDL_CreateWindow(g_opt.dmd ? "Epic Pinball DMD" : "Epic Pinball scoreboard",
                                      board.x11 ? (int)r.left : any, board.x11 ? (int)r.top : any,
@@ -1381,6 +1440,13 @@ static void cabinet_open(void)
      * maps a window at its first picture, so they get one here. */
     compose_view();
     board.how = S; board.how.rot = board.how.bars = board.how.stretch = 0;
+    if (bbox.wnd) {
+        SDL_ShowWindow(bbox.wnd);
+        const uint32_t *px; int w, h, ww, wh;
+        SDL_GetWindowSize(bbox.wnd, &ww, &wh);
+        backbox_picture(wh > 0 ? (double)ww / wh : 16.0 / 9, &px, &w, &h);
+        if (px) present_window(bbox.wnd, px, w, h, (double)w / h, &bb_how);
+    }
     if (board.wnd) {
         SDL_ShowWindow(board.wnd);
         if (board.x11) SDL_SetWindowPosition(board.wnd, r.left, r.top);
@@ -1400,6 +1466,12 @@ static void cabinet_event(const SDL_WindowEvent *e)
     int b = board.wnd && e->windowID == SDL_GetWindowID(board.wnd);
     if (e->event == SDL_WINDOWEVENT_CLOSE) quit_req = 1;   /* SDL_QUIT waits for the last window */
     if (e->event == SDL_WINDOWEVENT_ENTER) SDL_ShowCursor(b ? SDL_ENABLE : SDL_DISABLE);
+    if (bbox.wnd && e->windowID == SDL_GetWindowID(bbox.wnd)) {
+        if (e->event == SDL_WINDOWEVENT_EXPOSED || e->event == SDL_WINDOWEVENT_SIZE_CHANGED
+            || e->event == SDL_WINDOWEVENT_SHOWN || e->event == SDL_WINDOWEVENT_RESTORED)
+            bbox.dirty = 1;
+        return;
+    }
     if (!b) return;
     if (e->event == SDL_WINDOWEVENT_MOVED || e->event == SDL_WINDOWEVENT_SIZE_CHANGED) board_moved();
     if (e->event == SDL_WINDOWEVENT_EXPOSED || e->event == SDL_WINDOWEVENT_SIZE_CHANGED
@@ -1422,6 +1494,15 @@ static void cabinet_present(void)
         memcpy(board.shown, score, bytes);
         board.shown_w = sw; board.shown_h = sh; board.how = how; board.dirty = 0;
         t2 = host_us();
+    }
+    if (bbox.wnd) {
+        int ww, wh;
+        const uint32_t *px; int w, h;
+        SDL_GetWindowSize(bbox.wnd, &ww, &wh);
+        if (wh > 0 && (backbox_picture((double)ww / wh, &px, &w, &h) || bbox.dirty) && px) {
+            present_window(bbox.wnd, px, w, h, (double)w / h, &bb_how);
+            bbox.dirty = 0;
+        }
     }
     if (t2 - t0 > 1000)
         trace("[present] slow at %llu ms: playfield %u us, scoreboard %u us\n",
@@ -1557,6 +1638,7 @@ static void window_close(void)
         present_close();
         SDL_DestroyWindow(wnd);
         if (board.wnd) SDL_DestroyWindow(board.wnd);
+        if (bbox.wnd) SDL_DestroyWindow(bbox.wnd);
     }
     SDL_Quit();
 }
@@ -1725,6 +1807,10 @@ void host_frame(void)
         if (wnd && host_us() - last_pump >= 15000) { last_pump = host_us(); window_events(); }
         return;
     }
+    {   /* the backbox's pictures taken when due, window or not */
+        static uint64_t last_bb;
+        if (now - last_bb >= (uint64_t)(PIT_HZ / 70)) { last_bb = now; backbox_tick(); }
+    }
     if (now - last_present < (uint64_t)(PIT_HZ / 70)) return;
     if (!wnd) {
         static int shots = -1;                     /* EPIC_DMD_SHOTS (testing, dmd.c): its pictures too */
@@ -1768,7 +1854,8 @@ static void write_view(const char *path, const uint32_t *f, int w, int h, double
 /* The picture as a BMP: the game's own frame, or with --present the
  * presenter's output at that size -- a run nobody watched still says where
  * it got to. In a cabinet, the playfield (upright unless presented) and
- * beside it NAME-score.bmp, the scoreboard. */
+ * beside it NAME-score.bmp, the scoreboard, and with --backbox
+ * NAME-backbox.bmp. */
 void host_snapshot(const char *path)
 {
     compose_view();
@@ -1780,6 +1867,12 @@ void host_snapshot(const char *path)
     if (dmd_on()) {                                  /* NAME-dmd.bmp: the 128x32 picture itself */
         snprintf(second, sizeof second, "%.*s-dmd.bmp", (int)n, path);
         write_bmp(second, dmd_px, DMD_W, DMD_H);
+    }
+    if (g_opt.cabinet && backbox_on()) {             /* NAME-backbox.bmp: at --present's shape, or 16:9 */
+        const uint32_t *px; int w, h;
+        backbox_picture(g_opt.present_w > 0 ? (double)g_opt.present_w / g_opt.present_h : 16.0 / 9, &px, &w, &h);
+        snprintf(second, sizeof second, "%.*s-backbox.bmp", (int)n, path);
+        if (px) write_view(second, px, w, h, (double)w / h, &bb_how);
     }
     if (!g_opt.cabinet || g_opt.dmd || g_opt.dmd_device) return;   /* the DMD took the scoreboard's place */
     snprintf(second, sizeof second, "%.*s-score.bmp", (int)n, path);

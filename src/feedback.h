@@ -68,6 +68,7 @@ int  feedback_by_name(const char *name);     /* -1 if none */
 
 int  feedback_log(const char *path);         /* 0: cannot write it */
 void feedback_sink(const FbSink *sink);
+void feedback_also(const FbSink *sink);       /* a second one: the backbox (backbox.c) */
 
 void feedback_table(double ms, const char *name, const char *bumpers, const char *features);  /* NULL: ended */
 void feedback_mute(int muted);               /* the demo: logged, never felt */

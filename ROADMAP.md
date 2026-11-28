@@ -23,17 +23,16 @@
 
 ## Later
 
-- **The sound cards by ear**: SETUP (`--setup`) offers the Sound Blaster
-  (mono, Pro, 16, clone), Gravis Ultrasound, Pro Audio Spectrum, PC speaker
-  and none, and every one plays, measured against the Sound Blaster's music;
-  the Gravis and the PAS are models written from their documentation and
-  only measured, not yet listened to.
 - **SETUP's `-cd` check at PINBALL's start**: still answered by the runtime;
   running the lifted SETUP there would move what PINBALL allocates after it.
 - **`ORDER.EXE`**, the "Thanks For Playing" screens PINBALL shows on the way
   out (hand-written asm, `.TFP` pictures): not lifted, so they are skipped.
 - **Gamepad**: `controller.ini`, GOG's mapping by default, untested on hardware.
   Rumble on the flippers and bumpers would be the remaster's next touch.
+- **The backbox on a real cabinet** (`--backbox`): seen headless on every
+  table and in an offscreen window, not yet on a cabinet's second screen
+  over the scoreboard. The tables' names (`IDn.DAT`) could go on the art,
+  for table 8 most, whose centrepiece is its marble.
 - **Cabinet mode on more cabinets**: it works on one real cabinet under KDE,
   on table 1, with the scoreboard placed on the second display, and is tested
   on virtual displays. wlroots compositors and SDL2 proper (not sdl2-compat)

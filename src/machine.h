@@ -57,6 +57,8 @@ typedef struct {
     int setup;                /* --setup: SETUP.EXE, the sound-card menu, in PINBALL's place */
     int table;                /* --table N: straight to table N's game, out when it is quit; 0 none */
     int autoplay;             /* --autoplay, testing: flips, launches and starts games itself */
+    int backbox;              /* --backbox: with --cabinet, a backbox screen: the table's art, flashing */
+    const char *backbox_display;   /* --backbox-display N: its display */
 } Options;
 extern Options g_opt;
 

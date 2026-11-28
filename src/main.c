@@ -27,12 +27,16 @@
  *   --stretch         with --cabinet, the playfield fills its display, out of shape
  *   --playfield-display N  with --cabinet, the playfield's display (it lists them)
  *   --score-window X,Y,W,H  with --cabinet, the scoreboard's place
+ *   --backbox         with --cabinet, a backbox screen: each table's own art
+ *                     (or saves/backbox/tableN.png), the title in the menus,
+ *                     flashing with the table's events (docs/remaster.md)
+ *   --backbox-display N  its display (default: the first that is not the playfield's)
  *   --present WxH     --shot-at frames through the presenter at that size
  * Settings changed in the window are kept in epicpinball.ini in the save
  * folder; the options above win over it, and headless runs read only them.
- * Its [modes] (cabinet, dmd, dmd_device, ssf, dof = 1; the settings tool sets
+ * Its [modes] (cabinet, backbox, dmd, dmd_device, ssf, dof = 1; the settings tool sets
  * them) turn those on in every run with a window, as their options do:
- *   --no-cabinet, --no-dmd, --no-dmd-device, --no-ssf, --no-dof
+ *   --no-cabinet, --no-backbox, --no-dmd, --no-dmd-device, --no-ssf, --no-dof
  *                     not this time, whatever [modes] says
  *   --feedback-log FILE  what a cabinet would feel, as a list: flippers, slings,
  *                     bumpers, launch, drain ... (docs/cabinet-feedback.md)
@@ -80,6 +84,7 @@
 #include "dmd_pipe.h"
 #include "ssf.h"
 #include "autostart.h"
+#include "backbox.h"
 #include "nudge.h"
 #include "ini.h"
 #include <setjmp.h>
@@ -111,6 +116,7 @@ static const char *cabinet_check(void)
     if (!g_opt.cabinet) {
         if (g_opt.rotate || g_opt.stretch || g_opt.display || g_opt.score_window)
             return "--rotate, --stretch, --playfield-display and --score-window need --cabinet";
+        if (g_opt.backbox || g_opt.backbox_display) return "--backbox and --backbox-display need --cabinet";
         return NULL;
     }
     RECT r;
@@ -121,6 +127,8 @@ static const char *cabinet_check(void)
         return "--playfield-display takes a display's number, from 0";
     if (g_opt.score_window && !host_parse_place(g_opt.score_window, &r))
         return "--score-window takes X,Y,W,H, at least 32x8, e.g. 1920,0,1280,116";
+    if (g_opt.backbox_display && (!*g_opt.backbox_display || g_opt.backbox_display[strspn(g_opt.backbox_display, "0123456789")]))
+        return "--backbox-display takes a display's number, from 0";
     return NULL;
 }
 
@@ -133,11 +141,11 @@ void fatal(const char *fmt, ...)
 }
 
 /* [modes] in epicpinball.ini: what a run with a window turns on unless told not to */
-static const char *const k_modes[] = { "cabinet", "dmd", "dmd_device", "ssf", "dof" };
-#define NMODES 5
+static const char *const k_modes[] = { "cabinet", "dmd", "dmd_device", "ssf", "dof", "backbox" };
+#define NMODES 6
 static int *mode_flag(int i)
 {
-    int *const f[NMODES] = { &g_opt.cabinet, &g_opt.dmd, &g_opt.dmd_device, &g_opt.ssf, &g_opt.dof };
+    int *const f[NMODES] = { &g_opt.cabinet, &g_opt.dmd, &g_opt.dmd_device, &g_opt.ssf, &g_opt.dof, &g_opt.backbox };
     return f[i];
 }
 static int mode_no[NMODES], mode_ini[NMODES];
@@ -214,6 +222,8 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--stretch")) g_opt.stretch = 1;
         else if (!strcmp(a, "--playfield-display") && v) { g_opt.display = v; i++; }
         else if (!strcmp(a, "--score-window") && v) { g_opt.score_window = v; i++; }
+        else if (!strcmp(a, "--backbox")) g_opt.backbox = 1;
+        else if (!strcmp(a, "--backbox-display") && v) { g_opt.backbox_display = v; i++; }
         else if (!strcmp(a, "--present") && v) { sscanf(v, "%dx%d", &g_opt.present_w, &g_opt.present_h); i++; }
         else if (!strcmp(a, "--fullscreen")) g_opt.fullscreen = 1;
         else if (!strcmp(a, "--realtime")) g_opt.realtime = 1;
@@ -248,6 +258,7 @@ int main(int argc, char **argv)
     }
     const char *wrong = cabinet_check();
     if (wrong && mode_ini[0]) { mode_skip(0, wrong); wrong = cabinet_check(); }
+    if (wrong && mode_ini[5] && !g_opt.cabinet) { mode_skip(5, "it is a cabinet's, and this run is not one"); wrong = cabinet_check(); }
     if (!wrong && g_opt.plunger_trace && !plunger_trace(g_opt.plunger_trace))
         wrong = "--plunger-trace takes ms:percent,... in order of time, e.g. 20000:0,20500:100,20540:0";
     if (!wrong && g_opt.nudge_trace && !nudge_trace(g_opt.nudge_trace))
@@ -275,6 +286,7 @@ int main(int argc, char **argv)
     }
     if (g_opt.dmd || g_opt.dmd_device || g_opt.cabinet) dmd_wanted();   /* a cabinet hides keyboard messages */
     if (g_opt.ssf) { ssf_wanted(); watch_wanted(); }              /* SSF places sounds by what watch.c follows */
+    if (g_opt.backbox) backbox_wanted();
     if (g_opt.table) { autostart_wanted(g_opt.table); autostart_arcade(g_opt.cabinet); watch_wanted(); }   /* the watcher says when its game runs */
     atexit(feedback_close);
     atexit(dmd_pipe_close);            /* fatal() does not come through host_shutdown */
