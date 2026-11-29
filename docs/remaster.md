@@ -157,8 +157,12 @@ not the playfield's; `--backbox-display N` or `backbox_display`). It shows:
   the playfield has it (Space Journey, Toy Factory, African Safari, Enigma's
   dot matrix), redrawn large in its style where it has none. Where the
   table's rails, plates or lettering cross a figure, the figure's own pixels
-  either side fill the gap; a few parts are drawn anew (Cyborgirl's hair
-  where the table's headset sat, the android's wires). Table 1, for one: the
+  either side fill the gap; a few parts are made anew (the android's wires
+  are drawn; Cyborgirl's hair where the table's headset sat is her own
+  curls from beside her brow, quarter-turned and slid whole pixels along
+  her head by `tools/backbox_crown.js`, which needs Node and the
+  [codixel](https://github.com/mankidev/codixel) skill's core, `CODIXEL=` or
+  `~/.claude/skills/codixel`; without them that crown is drawn). Table 1, for one: the
   android with its cables, vial and wires at 7x, SUPER ANDROID and its LINK /
   I.Q. / VIRUS panel. Needs numpy, Pillow, pycairo and `rsvg-convert`
   (librsvg).

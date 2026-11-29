@@ -1045,7 +1045,10 @@ def arc(root, end, pull, lift, n=None):
     return (1 - t) ** 2 * np.array([rx, ry]) + 2 * t * (1 - t) * np.array([cx, cy]) + t ** 2 * np.array([ex, ey])
 
 
-def cyborgirl(page):
+CODIXEL = os.environ.get('CODIXEL') or os.path.join(os.path.expanduser('~'), '.claude', 'skills', 'codixel')
+
+
+def cyborgirl(page, tmp=None):
     """The heroine, head to chest, without the camera headset the table sits
     on her hair. The floor is
     a few exact greys, which her outlines and her gun share: so the floor is
@@ -1073,7 +1076,7 @@ def cyborgirl(page):
     yy, xx = np.mgrid[y0:y1, x0:x1]
     dark_n = neutral
     junk = ((mx - mn) < 60) & (xx >= 50) & (xx < 74) & (yy >= 163) & (yy < 195)   # a post by her glove
-    junk |= dark_n & (((xx >= 70) & (xx < 143) & (yy >= 148) & (yy < 182))     # Cybernetic Implants
+    junk |= dark_n & (((xx >= 70) & (xx < 143) & (yy >= 148) & (yy < np.where(xx < 108, 176, 182)))     # Cybernetic Implants (not her wrist's own line under it)
                      | ((xx < 56) & ((yy < 256) | (yy > 282)))                 # Ice Breaker, W, P
                      | ((xx < 82) & (yy > 284)) | ((xx > 216) & (yy > 284))    # the slingshots
                      | ((xx > 228) & (yy >= 195) & (yy < 236))                 # EPU Hog
@@ -1158,12 +1161,13 @@ def cyborgirl(page):
     tan = (xx == 205) & (r > 180) & (bb > 60) & (g < r - 30)
     for y, x in zip(*np.nonzero(m & (grey | tan) & (xx >= 204) & (xx < 213) & (yy >= 184) & (yy < 232))):
         a[y, x] = (a[y, x - 1] + a[y, x + 1]) // 2
-    # Her crown, where the headset sat and round it, is drawn anew: locks of
-    # curls from the top of her head, up and over and down both sides, in her
-    # hair's own colours and with its black line. Where a curl of her own
-    # starts at the edge of it, a lock runs into that curl. What the table
-    # left of her hair up there (specks between its lettering and its posts)
-    # goes with the headset.
+    # Her crown, where the headset sat and round it, is made anew. With Node
+    # and the codixel skill's core it is her own curls, laid over her head by
+    # tools/backbox_crown.js. Without them it is drawn: locks of curls from
+    # the top of her head, up and over and down both sides, in her hair's own
+    # colours and with its black line, a lock running into each curl of her
+    # own that starts at its edge. What the table left of her hair up there
+    # (specks between its lettering and its posts) goes with the headset.
     m &= ~headset
     col_ = np.arange(x0, x1)
     # its room: a dome over her head, highest toward her right, no wider up
@@ -1176,7 +1180,7 @@ def cyborgirl(page):
     dome = polygon(m.shape, (x0, y0), list(zip(px, py)) + [(216, 216), (98, 216)])
     # under this line she is the table's own: beside her face her hair, between it her goggles
     line_ = np.where(col_ < 141, 181, np.where(col_ < 200, 202, 192))[None, :]
-    above = yy < line_
+    above = (yy < line_) & (xx >= 100)                         # (left of that is her raised arm, all the table's own)
     crown = dome & (above | ((xx >= 200) & (yy < 202) & ~m))   # and down her right side to her curls
     m &= ~above
     known = m.copy()
@@ -1209,6 +1213,22 @@ def cyborgirl(page):
     # on the hair beside her brow, then behind her goggles' strap
     sides = [[(x, 184.5) for x in np.arange(101, 140, 4.6)] + [(142.5, 190.0), (143.5, 197.0)] + [(x, 204.0) for x in np.arange(146, 172, 4.6)],
              [(x, 195.5) for x in np.arange(215, 200, -4.6)] + [(201.0, 198.0)] + [(x, 204.0) for x in np.arange(197, 176, -4.6)]]
+    bent = None
+    if tmp and shutil.which('node') and os.path.exists(os.path.join(CODIXEL, 'core', 'pixel.js')):
+        # the crown from her own curls, bent over her head (tools/backbox_crown.js):
+        # it is given her without a crown, where the crown goes, and her hair alone
+        d = os.path.join(tmp, 'crown')
+        os.makedirs(d, exist_ok=True)
+        red_ = other | ((r >= 85) & (g < 0.24 * r))                 # her jacket's dark reds too
+        hair = known & ~red_ & (((xx >= 100) & (xx < 143) & (yy >= 183)) | ((xx >= 206) & (xx < 250) & (yy >= 196)))
+        for name, alpha in (('ref', known), ('crown', crown), ('hair', hair)):
+            Image.fromarray(np.dstack([np.clip(a, 0, 255), alpha * 255]).astype('uint8'), 'RGBA').save(os.path.join(d, name + '.png'))
+        run_ = subprocess.run(['node', os.path.join(ROOT, 'tools', 'backbox_crown.js'), d], capture_output=True, text=True,
+                              env={**os.environ, 'CODIXEL': CODIXEL})
+        if run_.returncode == 0 and os.path.exists(os.path.join(d, 'layer.png')):
+            bent = np.array(Image.open(os.path.join(d, 'layer.png')).convert('RGBA')).astype(int)
+        else:
+            print('table 9: no bent crown (' + (run_.stderr.strip().splitlines() or ['backbox_crown.js failed'])[-1] + '); its locks are drawn', file=sys.stderr)
     locks = []                                                # (order, path, half-width, brightness, end_lit, where it may be painted)
     free = crown | band | past
     lum = a @ np.array([0.30, 0.59, 0.11])
@@ -1240,9 +1260,18 @@ def cyborgirl(page):
     a = a.astype(float)
     a[crown & stay] = 0                                       # between the locks, the dark of deep hair
     body = crown & stay
-    for _, pts, wide, glow_, end_lit, where in sorted(locks, key=lambda l: l[0]):
-        lock(a, body, ramp, pts, wide, rnd.uniform(3.5, 7.0, 40) * wide, rnd, glow_, end_lit, where, bend=1.1 * wide)
+    if bent is not None:
+        on = crown & (bent[..., 3] > 0)
+        a[on] = bent[..., :3][on]
+        body |= on
+        body &= ~((np.max(a, 2) < 45) & grow(~(m | body), 1) & above)   # its edge: the black between curls let go where it reaches the outside
+        body = (body & grow(shrink(body | m, 2), 2)) | (body & ~above)   # and evened: no spikes
+    else:                                                      # without the bending tool: drawn
+        for _, pts, wide, glow_, end_lit, where in sorted(locks, key=lambda l: l[0]):
+            lock(a, body, ramp, pts, wide, rnd.uniform(3.5, 7.0, 40) * wide, rnd, glow_, end_lit, where, bend=1.1 * wide)
     m |= body
+    if bent is not None:
+        m &= ~(above & ~grow(shrink(m, 1), 1))                 # no specks standing off its edge
     # nothing loose: spurs a pixel or two wide trimmed off her hair, the
     # pinholes in her closed, and only she herself kept
     hairy = hairlike(a) | (np.max(a, 2) < 45)
@@ -1293,7 +1322,7 @@ def table9(page, tmp):
     """The heroine, head to chest, at 6x, filling the height on the left; her
     name in the table's cyan on the right, and its KERNEL PANIC! sign."""
     P = 6
-    girl = cyborgirl(page)
+    girl = cyborgirl(page, tmp)
     sign = (page[4:31, 4:65].astype(int), np.ones((27, 61), bool))       # KERNEL PANIC!, a sign: all of it
     canvas = backdrop(page, [((20, 140), girl[1])], (0, 120, 320, 394), 6, 120)
     place(canvas, *girl, -40, 0, P, rim=(120, 220, 255))
