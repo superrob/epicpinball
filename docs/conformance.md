@@ -54,8 +54,8 @@ GAME, then SPACE to start, the plunger every few seconds, and both flippers.
 | feedback table 1, 9: watching changes no pixel and no sample | `--feedback-log` altered the run: the watcher is no longer read-only |
 | plunger table 1, 9: a sensor at rest changes no pixel and no sample | the plunger wrote to the table with nobody touching it |
 | plunger table 1, 9: a full pull launches as hard as Space | a scripted sensor's release and a held Space give different strengths |
-| backbox: the Epic Pinball title in the main menu | `--backbox`'s picture in the menu is not the menu's own top 81 rows, centred at 16:9 |
-| backbox: table 1, 9 is its own art, from its page | under 85% of it matches the part of the playfield shot the run names (the lamps may have changed since it was taken) |
+| backbox: the Epic Pinball title in the main menu and the table list | `--backbox`'s picture in the menu is not the menu's own top 81 rows, centred at 16:9, or the list shows anything else |
+| backbox: table 1, 9 is its own art, from its page (or the backglass drawn from it) | under 85% of it matches the part of the playfield shot the run names (the lamps may have changed since it was taken); or, where `tools/backbox_art.py` has drawn `work/backbox/tableN.png`, that is not what is shown, whole at 1920×1080 |
 | backbox: tables 1 and 9 differ | both tables showed the same picture |
 | backbox: a picture of your own takes the art's place | `saves/backbox/table1.bmp` (32×18, red and blue halves) is not what is shown |
 | backbox: lanes lit flashes it; back as it was within a second; a tilt darkens it | at table 1's lanes lit (40.16 s) it is not over 1.5× as bright, a second later not back within 2%, after its tilt not under half |

@@ -316,7 +316,7 @@ struct Settings {
     int mode[MODES] = {};
     int scale = 0, vivid = 0, black_bars = 0, whole = 0, fullscreen = 0;
     int rotation = 0, stretch = 0, display = 0;
-    int bb_display = -1, bb_scale = 1;               /* -1: the first display that is not the playfield's; smooth */
+    int bb_display = -1, bb_scale = 0;               /* -1: the first display that is not the playfield's; sharp */
     float fx = 4, roll = 4;
     std::vector<int> keys[KEY_ACTIONS];
     std::string bdev;
@@ -422,7 +422,7 @@ static Settings load()
     s.stretch = atoi(get(g_ini, "cabinet", "stretch", "0").c_str()) != 0;
     s.display = atoi(get(g_ini, "cabinet", "playfield_display", "0").c_str());
     s.bb_display = atoi(get(g_ini, "cabinet", "backbox_display", "-1").c_str());
-    const std::string bl = get(g_ini, "cabinet", "backbox_look", "smooth");
+    const std::string bl = get(g_ini, "cabinet", "backbox_look", "sharp");
     for (int i = 0; i < 5; i++) if (!strcasecmp(bl.c_str(), k_scales[i])) s.bb_scale = i;
     s.fx = (float)atof(get(g_ini, "ssf", "effects_volume", "4").c_str());
     s.roll = (float)atof(get(g_ini, "ssf", "rolling_volume", "4").c_str());

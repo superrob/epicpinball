@@ -114,7 +114,7 @@ playfield_display=0
 score_window=1920,0,1280,116
 dmd_window=1920,0,1024,256  ; with --dmd: the DMD window's place
 backbox_display=-1    ; with --backbox: its display; -1 the first that is not the playfield's
-backbox_look=smooth   ; its scaling: sharp, smooth, crt, nearest, integer
+backbox_look=sharp    ; its scaling: sharp, smooth, crt, nearest, integer
 ; hide_messages=USE UP/DOWN ARROW KEYS TO|PRESS SPACE TO BEGIN   ; replaces the list; empty: hide none
 ```
 
@@ -135,20 +135,44 @@ and cannot press it.
 A third window, filling the backbox's display (by default the first that is
 not the playfield's; `--backbox-display N` or `backbox_display`). It shows:
 
-- **In PINBALL's main menu:** the Epic Pinball title, the band at the top of
-  that menu, taken the first time the menu is up. Black before (the intro).
+- **In PINBALL's menus:** the Epic Pinball title, the band at the top of the
+  main menu, taken the first time that menu is up. Black before (the intro).
 - **On a table:** the table's own art. Epic Pinball has no backglass, so it is
   the centrepiece of the table's playfield (table 1's android and its SUPER
   ANDROID, table 13's lion and AFRICAN SAFARI), taken from the table's page
   once it has been drawn and has faded in, without the messages the table
   writes over it. The part kept is chosen per table and grows to the
   window's shape: on a 16:9 screen it is the playfield's full width. Table 8
-  (Enigma) has little more than its marble there. The art stays after the
-  table ends, until the main menu.
-- **Your own picture** in its place, if there is one:
-  `saves/backbox/table1.png` to `table13.png`, and `title.png` for the menus
-  (PNG, JPG or BMP), fitted to the screen with black round it. The settings
-  tool's *Your own pictures...* opens that folder.
+  (Enigma) has little more than its marble there. Leaving the table brings
+  the title back; with `--table`, PINBALL is only passed through, so between
+  games the table's art stays. Black while a table is first drawn (about a
+  second after its game can be played, with `--table`).
+- **A backglass drawn from the table**, in place of the cut, where
+  `tools/backbox_art.py` has made one. It runs the game headless to show the
+  table, then builds the picture from that frame, so it is made from your
+  copy and stays in `work/backbox/tableN.png`, never in the repository. All
+  thirteen tables have one: each table's own figures cut from its playfield
+  at whole-pixel scale (5x to 10x, every pixel sharp), over the playfield
+  round them out of focus, with the table's name: its own lettering where
+  the playfield has it (Space Journey, Toy Factory, African Safari, Enigma's
+  dot matrix), redrawn large in its style where it has none. Where the
+  table's rails, plates or lettering cross a figure, the figure's own pixels
+  either side fill the gap; a few parts are drawn anew (Cyborgirl's hair
+  where the table's headset sat, the android's wires). Table 1, for one: the
+  android with its cables, vial and wires at 7x, SUPER ANDROID and its LINK /
+  I.Q. / VIRUS panel. Needs numpy, Pillow, pycairo and `rsvg-convert`
+  (librsvg).
+
+  ```sh
+  python3 tools/backbox_art.py      # every table it has art for; or: tools/backbox_art.py 1
+  ```
+- **Your own picture** wins over both: `saves/backbox/table1.png` to
+  `table13.png`, and `title.png` for the menus (PNG, JPG or BMP), fitted to
+  the screen with black round it. The settings tool's *Your own pictures...*
+  opens that folder.
+
+Pictures are read up to 1920x1200 (larger ones are averaged down to it) and
+shown with `backbox_look`, sharp by default: each pixel whole, as the game's.
 
 It flashes with the table's events, the same ones DOF gets (so the table's
 feedback map, `tools/feedback_map.py`, has to be there; the demo's never):

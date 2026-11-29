@@ -6,13 +6,17 @@
  * table 13's lion and AFRICAN SAFARI -- cut from the table's page in video
  * memory once it has been drawn and has settled (faded in), without the
  * messages the table writes over it (dmd.c lifts them off), and grown from
- * the part that matters to the window's shape. In PINBALL's main menu it is
- * the Epic Pinball title, the band at the top of that menu, captured the
- * first time the menu is up (where the menu counts its frames: pin.map's
- * menu_frames, as --table finds it).
+ * the part that matters to the window's shape. In PINBALL's menus it is the
+ * Epic Pinball title, the band at the top of the main menu, captured the
+ * first time that menu is up (where it counts its frames: pin.map's
+ * menu_frames, as --table finds it). With --table PINBALL is only passed
+ * through, so between games the table's art stays.
  *
- * Your own picture wins: saves/backbox/table1.png .. table13.png, and
- * title.png (PNG, JPG or BMP).
+ * A picture wins over the cut: your own, saves/backbox/table1.png ..
+ * table13.png and title.png (PNG, JPG or BMP), else a backglass
+ * tools/backbox_art.py drew from your copy of the table (work/backbox/: so
+ * far table 1's). Each is made no bigger than 1920x1200 when it is read (a
+ * flash relights every pixel of it, on the game's thread).
  *
  * It flashes with the table's events (feedback.h, a second sink beside
  * DOF's): brighter on a jackpot, a ramp, a skill shot; a slow pulse through
@@ -45,20 +49,22 @@
 #define PAGE_MAX 480
 #define TITLE_ROWS 81                /* PINBALL's main menu: the title over rows 0-80, its menu box below */
 #define SETTLE 30                    /* ticks (about 0.4 s) the picture holds still before it is taken */
+#define OWN_W 1920                   /* a picture, at most */
+#define OWN_H 1200
 
 /* Each table's centrepiece in its page (320 x 400, or 395 for 9-13): what
  * the crop is grown from */
 static const struct { int x0, y0, x1, y1; } focus[TABLES] = {
     { 60, 170, 290, 345 },   /*  1 Android: the android, SUPER ANDROID */
-    { 30, 215, 300, 375 },   /*  2 Pot o' Gold: the leprechaun, the angel, the pot */
+    { 30, 215, 300, 375 },   /*  2 Pot of Gold: the leprechaun, the angel, the pot */
     { 40, 130, 290, 320 },   /*  3 Excalibur: the sword, the stars */
-    { 30, 120, 290, 320 },   /*  4 Pit Stop: the car, the trophy, the flags */
+    { 30, 120, 290, 320 },   /*  4 Crash and Burn: the car, the trophy, the flags */
     { 20, 135, 300, 305 },   /*  5 Magic: MAGIC, the aces */
-    { 30, 160, 300, 320 },   /*  6 Jungle Jill: JILL OF THE JUNGLE, the tree */
+    { 30, 160, 300, 320 },   /*  6 Jungle Pinball: JILL OF THE JUNGLE, the tree */
     { 20, 150, 280, 320 },   /*  7 Deep Sea: the shark, the diver */
-    { 40, 100, 280, 300 },   /*  8 Enigma: ENIGMA */
-    { 30, 130, 290, 380 },   /*  9 Cyborg: the heroine */
-    { 20, 150, 300, 330 },   /* 10 Dinosaur: the dinosaur, the volcanoes */
+    { 40, 100, 280, 300 },   /*  8 Enigma: its marble and rails (ENIGMA is a message) */
+    { 30, 130, 290, 380 },   /*  9 Cyborgirl: the heroine */
+    { 20, 150, 300, 330 },   /* 10 Pangaea: the dinosaur, the volcanoes */
     { 20, 185, 300, 365 },   /* 11 Space Journey: SPACE JOURNEY, the planets */
     { 30, 100, 290, 300 },   /* 12 Toy Factory: the train, the toys */
     { 60, 195, 320, 375 },   /* 13 African Safari: the lion, AFRICAN SAFARI */
@@ -215,7 +221,9 @@ void backbox_table(const LiftedImage *img)
     still = 0; last_lum = -1;
 }
 
-/* Your own picture, read once: saves/backbox/<name>.png (or .jpg, .jpeg, .bmp) */
+/* A picture for the backbox, read once: yours, saves/backbox/<name>.png (or
+ * .jpg, .jpeg, .bmp), else what tools/backbox_art.py drew from your copy of
+ * the table, work/backbox/<name>.png */
 static const Own *own_of(int k)
 {
     Own *o = &own[k];
@@ -225,21 +233,38 @@ static const Own *own_of(int k)
     char name[16], path[600];
     if (k) snprintf(name, sizeof name, "table%d", k);
     else snprintf(name, sizeof name, "title");
-    for (int i = 0; i < 4; i++) {
-        snprintf(path, sizeof path, "%s/backbox/%s.%s", g_opt.savedir, name, ext[i]);
+    for (int i = 0; i < 5; i++) {
+        if (i < 4) snprintf(path, sizeof path, "%s/backbox/%s.%s", g_opt.savedir, name, ext[i]);
+        else snprintf(path, sizeof path, "work/backbox/%s.png", name);
         FILE *f = fopen(path, "rb");
         if (!f) continue;
         int w, h, c;
         unsigned char *p = stbi_load_from_file(f, &w, &h, &c, 4);
         fclose(f);
         if (!p) { fprintf(stderr, "[backbox] %s: %s\n", path, stbi_failure_reason()); continue; }
-        o->px = malloc((size_t)w * h * 4);
-        if (!o->px) { stbi_image_free(p); return NULL; }
-        for (int j = 0; j < w * h; j++)
-            o->px[j] = 0xFF000000u | (uint32_t)p[j * 4] << 16 | (uint32_t)p[j * 4 + 1] << 8 | p[j * 4 + 2];
+        /* no bigger than OWN_W x OWN_H: each of its pixels the average of those it covers */
+        double z = 1;
+        if (w > OWN_W) z = (double)OWN_W / w;
+        if (h * z > OWN_H) z = (double)OWN_H / h;
+        const int nw = z < 1 ? (int)(w * z) : w, nh = z < 1 ? (int)(h * z) : h;
+        o->px = malloc((size_t)nw * nh * 4);
+        if (!o->px || nw < 1 || nh < 1) { free(o->px); o->px = NULL; stbi_image_free(p); return NULL; }
+        for (int y = 0; y < nh; y++)
+            for (int x = 0; x < nw; x++) {
+                const int sx0 = (int)((long long)x * w / nw), sx1 = (int)((long long)(x + 1) * w / nw);
+                const int sy0 = (int)((long long)y * h / nh), sy1 = (int)((long long)(y + 1) * h / nh);
+                unsigned r = 0, g = 0, b = 0, n = 0;
+                for (int sy = sy0; sy < sy1; sy++)
+                    for (int sx = sx0; sx < sx1; sx++) {
+                        const unsigned char *q = p + ((size_t)sy * w + sx) * 4;
+                        r += q[0]; g += q[1]; b += q[2]; n++;
+                    }
+                o->px[y * nw + x] = 0xFF000000u | (r / n) << 16 | (g / n) << 8 | (b / n);
+            }
         stbi_image_free(p);
-        o->w = w; o->h = h;
-        fprintf(stderr, "[backbox] %s: %dx%d, in place of the %s\n", path, w, h, k ? "table's art" : "title");
+        o->w = nw; o->h = nh;
+        fprintf(stderr, "[backbox] %s: %dx%d%s, in place of the %s\n", path, w, h,
+                nw != w ? " (shown from 1920x1200 at most)" : "", k ? "table's art" : "title");
         return o;
     }
     return NULL;
@@ -327,15 +352,17 @@ static int fit(const uint32_t *src, int sw, int sh, double aspect, uint32_t fill
     return 1;
 }
 
-/* What to show: 0 black, -1 the title, 1-13 a table */
+/* What to show: 0 black, -1 the title, 1-13 a table. A table's art while
+ * it runs; in PINBALL's menus the title, once there is one. With --table,
+ * PINBALL is only passed through: between games the table's art stays. */
 static int showing(void)
 {
-    const int menu = !running && now_ms() - menu_ms < 300;
-    if (menu && (have_title || own_of(0))) return -1;
-    const int n = running ? running : last;
-    if (n && (art[n] || own_of(n))) return n;
-    if (!n && own_of(0)) return -1;              /* the intro: your title, if you have one */
-    return 0;
+    const int title_ok = have_title || own_of(0) != NULL;
+    if (running) return art[running] || own_of(running) ? running : 0;
+    const int art_ok = last && (art[last] || own_of(last));
+    if (g_auto_on && art_ok) return last;
+    if (title_ok) return -1;
+    return art_ok ? last : 0;                    /* no map, no title: the last table's */
 }
 
 static int make_base(int what, double aspect)
@@ -357,15 +384,14 @@ static int make_base(int what, double aspect)
     return fit(black, 16, 9, aspect, 0xFF000000u);
 }
 
-static inline uint32_t lit(uint32_t c, double g, double d)
+/* A channel's value lit: brighter by g (its own colour, and a little white:
+ * black stays dark, so a picture glows rather than fogs), darker by d */
+static void lit_table(uint8_t lut[256], double g, double d)
 {
-    uint32_t o = 0xFF000000u;
-    for (int s = 0; s <= 16; s += 8) {
-        double v = (c >> s) & 0xFF;
-        v = (v + (255 - v) * g * 0.45 + v * g * 0.4) * d;
-        o |= (uint32_t)(v > 255 ? 255 : v) << s;
+    for (int c = 0; c < 256; c++) {
+        const double v = (c * (1 + g * 1.3) + (255 - c) * g * 0.1) * d;
+        lut[c] = (uint8_t)(v > 255 ? 255 : v);
     }
-    return o;
 }
 
 int backbox_picture(double aspect, const uint32_t **px, int *w, int *h)
@@ -384,7 +410,14 @@ int backbox_picture(double aspect, const uint32_t **px, int *w, int *h)
     if (changed || qg != made.q_glow || qd != made.q_dim) {
         const int n = base_w * base_h;
         if (!qg && qd == 64) memcpy(out, base, (size_t)n * 4);
-        else for (int i = 0; i < n; i++) out[i] = lit(base[i], qg / 64.0, qd / 64.0);
+        else {
+            uint8_t lut[256];
+            lit_table(lut, qg / 64.0, qd / 64.0);
+            for (int i = 0; i < n; i++) {
+                const uint32_t c = base[i];
+                out[i] = 0xFF000000u | (uint32_t)lut[c >> 16 & 0xFF] << 16 | (uint32_t)lut[c >> 8 & 0xFF] << 8 | lut[c & 0xFF];
+            }
+        }
         made.q_glow = qg; made.q_dim = qd;
         changed = 1;
     }

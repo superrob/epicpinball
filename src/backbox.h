@@ -17,6 +17,6 @@ void backbox_tick(void);              /* each shown frame: the title and the tab
  * resolution: 1 if it changed since the last call */
 int  backbox_picture(double aspect, const uint32_t **px, int *w, int *h);
 
-/* The pure part, for the self-test: the part of a w x h page the art of
- * table n (1-13) is, at this shape. 0 if n is not a table */
+/* The part of a w x h page the art of table n (1-13) is, at this shape. 0
+ * if n is not a table */
 int  backbox_crop(int n, int w, int h, double aspect, int *x0, int *y0, int *x1, int *y1);

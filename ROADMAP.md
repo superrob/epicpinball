@@ -31,8 +31,10 @@
   Rumble on the flippers and bumpers would be the remaster's next touch.
 - **The backbox on a real cabinet** (`--backbox`): seen headless on every
   table and in an offscreen window, not yet on a cabinet's second screen
-  over the scoreboard. The tables' names (`IDn.DAT`) could go on the art,
-  for table 8 most, whose centrepiece is its marble.
+  over the scoreboard. Backglasses drawn from tables 2-13 the way
+  `tools/backbox_art.py` draws table 1's (each table's own figure and
+  lettering); until then they show the cut, and table 8's is little more
+  than its marble.
 - **Cabinet mode on more cabinets**: it works on one real cabinet under KDE,
   on table 1, with the scoreboard placed on the second display, and is tested
   on virtual displays. wlroots compositors and SDL2 proper (not sdl2-compat)

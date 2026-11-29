@@ -415,7 +415,7 @@ static int saved_display, cab_display;
 static RECT saved_score, cab_score;  /* empty: the default place */
 static RECT saved_dmdw;              /* the DMD window's, in a cabinet with --dmd: kept apart, another shape */
 static int cab_bb_display = -1;      /* --backbox's display: [cabinet] backbox_display, --backbox-display; -1 the first spare */
-static Present bb_how = { PRESENT_SMOOTH, 0, 0, 0, 0, 0 };   /* its look: [cabinet] backbox_look */
+static Present bb_how = { PRESENT_SHARP, 0, 0, 0, 0, 0 };    /* its look: [cabinet] backbox_look */
 static char saved_hide[1024];        /* [cabinet] hide_messages as written, kept when the file is written again */
 static char saved_ssf[15][128];      /* [ssf]: effects_volume, rolling_volume, board_ep1..13 as written; "" unset */
 static const char *const ssf_keys[15] = { "effects_volume", "rolling_volume", "board_ep1", "board_ep2", "board_ep3",
@@ -513,7 +513,7 @@ static void settings_load(void)
     if (!host_parse_place(ini_get(ini, "cabinet", "dmd_window", "", v, sizeof v), &saved_dmdw))
         memset(&saved_dmdw, 0, sizeof saved_dmdw);
     cab_bb_display = atoi(ini_get(ini, "cabinet", "backbox_display", "-1", v, sizeof v));
-    bb_how.mode = mode_by_name(ini_get(ini, "cabinet", "backbox_look", "smooth", v, sizeof v));
+    bb_how.mode = mode_by_name(ini_get(ini, "cabinet", "backbox_look", "sharp", v, sizeof v));
     if (g_opt.cabinet) {
         S.rot = saved.rot; S.stretch = saved.stretch; cab_display = saved_display;
         cab_score = g_opt.dmd ? saved_dmdw : saved_score;      /* the second window: the DMD's or the scoreboard's */
@@ -1042,9 +1042,10 @@ static void cabinet_present(void)
             bbox.dirty = 0;
         }
     }
-    if (t2 - t0 > 1000)
-        trace("[present] slow at %llu ms: playfield %u us, scoreboard %u us\n",
-              (unsigned long long)(emu_us() / 1000), (unsigned)(t1 - t0), (unsigned)(t2 - t1));
+    const uint64_t t3 = host_us();
+    if (t3 - t0 > 1000)
+        trace("[present] slow at %llu ms: playfield %u us, scoreboard %u us, backbox %u us\n",
+              (unsigned long long)(emu_us() / 1000), (unsigned)(t1 - t0), (unsigned)(t2 - t1), (unsigned)(t3 - t2));
 }
 
 static void desktop_open(HINSTANCE hi)
@@ -1504,9 +1505,10 @@ static void cabinet_present(void)
             bbox.dirty = 0;
         }
     }
-    if (t2 - t0 > 1000)
-        trace("[present] slow at %llu ms: playfield %u us, scoreboard %u us\n",
-              (unsigned long long)(emu_us() / 1000), (unsigned)(t1 - t0), (unsigned)(t2 - t1));
+    const uint64_t t3 = host_us();
+    if (t3 - t0 > 1000)
+        trace("[present] slow at %llu ms: playfield %u us, scoreboard %u us, backbox %u us\n",
+              (unsigned long long)(emu_us() / 1000), (unsigned)(t1 - t0), (unsigned)(t2 - t1), (unsigned)(t3 - t2));
 }
 
 static void desktop_open(void)

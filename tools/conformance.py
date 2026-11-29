@@ -356,14 +356,15 @@ def write_bmp24(path, w, h, colour):
 
 
 def scenario_backbox(out):
-    """--backbox, headless at 16:9. In the main menu: the Epic Pinball title, the
-    menu's own top 81 rows. On tables 1 and 9: each table's own art, the part
-    of its page the run names. Table 1's scripted game: lanes lit at 40.16 s
+    """--backbox, headless at 16:9. In the main menu and the table list: the
+    Epic Pinball title, the main menu's own top 81 rows. On tables 1 and 9: each table's own art, the part
+    of its page the run names (or, once tools/backbox_art.py has drawn it,
+    that backglass, whole). Table 1's scripted game: lanes lit at 40.16 s
     flashes it, back within a second; its tilt at 42.0 s darkens it. A picture
     of the player's own (saves/backbox/table1.bmp) takes the art's place."""
     keys, p, _ = table_keys(1)
     t = p + 4500
-    shots = {'menu': MENU_MS, 't': t, 'rest': 40000, 'flash': 40200, 'back': 41000, 'tilt': 43000}
+    shots = {'menu': MENU_MS, 'list': MENU_MS + 1500, 't': t, 'rest': 40000, 'flash': 40200, 'back': 41000, 'tilt': 43000}
     d1 = os.path.join(out, 'table1')
     os.makedirs(d1, exist_ok=True)
     _, log1 = run(d1, 44, keys, shots, ['--cabinet', '--backbox', '--trace'])
@@ -378,9 +379,10 @@ def scenario_backbox(out):
     run(do, (t + 500) / 1000, keys, {'t': t}, ['--cabinet', '--backbox'])
 
     get = lambda d, k: read_bmp(os.path.join(d, k + '.bmp')) if os.path.exists(os.path.join(d, k + '.bmp')) else None
-    title, menu = get(d1, 'menu-backbox'), get(d1, 'menu')
+    title, menu, in_list = get(d1, 'menu-backbox'), get(d1, 'menu'), get(d1, 'list-backbox')
     title_ok = bool(title and menu and title[:2] == (320, 180) and menu[:2] == (320, 200)
-                    and rows(title, 49, 130) == rows(menu, 0, 81) and bright(rows(menu, 0, 81), 60) > 500)
+                    and rows(title, 49, 130) == rows(menu, 0, 81) and bright(rows(menu, 0, 81), 60) > 500
+                    and in_list == title)
 
     def art(d, log, n):
         bb, page = get(d, 't-backbox'), get(d, 't')
@@ -394,15 +396,21 @@ def scenario_backbox(out):
                    if bb[2][(y - y0) * bb[0] + x - x0] == page[2][y * page[0] + x])
         return same / ((x1 - x0) * (y1 - y0)) > 0.85, bb     # the page as shot: its lamps since, a ball
 
-    ok1, bb1 = art(d1, log1, 1)
-    ok9, bb9 = art(d9, log9, 9)
+    def drawn_or_art(d, log, n):
+        if os.path.exists(os.path.join(ROOT, 'work', 'backbox', f'table{n}.png')):   # tools/backbox_art.py's, if it has run
+            bb = get(d, 't-backbox')
+            return bool(bb and bb[:2] == (1920, 1080) and f'work/backbox/table{n}.png' in log), bb   # shown whole, at its size
+        return art(d, log, n)
+
+    ok1, bb1 = drawn_or_art(d1, log1, 1)
+    ok9, bb9 = drawn_or_art(d9, log9, 9)
     own = get(do, 't-backbox')
     own_ok = bool(own and own[:2] == (32, 18) and own[2][9 * 32 + 8] == 0xC81E1E and own[2][9 * 32 + 24] == 0x1E1EC8)
     lv = {k: luma(get(d1, k + '-backbox')) if get(d1, k + '-backbox') else 0 for k in ('rest', 'flash', 'back', 'tilt')}
     return [
-        ('backbox: the Epic Pinball title in the main menu', title_ok),
-        ('backbox: table 1 is its own art, from its page', ok1),
-        ('backbox: table 9 is its own art, from its page', ok9),
+        ('backbox: the Epic Pinball title in the main menu and the table list', title_ok),
+        ('backbox: table 1 is its own art, from its page (or the backglass drawn from it)', ok1),
+        ('backbox: table 9 is its own art, from its page (or the backglass drawn from it)', ok9),
         ('backbox: tables 1 and 9 differ', bool(bb1 and bb9 and bb1 != bb9)),
         ('backbox: a picture of your own takes the art\'s place', own_ok),
         ('backbox: lanes lit flashes it', lv['flash'] > 1.5 * lv['rest'] > 0),

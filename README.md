@@ -81,8 +81,9 @@ off with `--classic`. Details in [docs/remaster.md](docs/remaster.md).
   [How to set one up](docs/remaster.md#cabinet-mode).
 - **A backbox** (`--backbox`, with `--cabinet`): the backbox's screen shows
   the table being played. Epic Pinball has no backglass, so it is the table's
-  own centrepiece cut from its playfield (or a picture of yours,
-  `saves/backbox/table1.png` ...), with the Epic Pinball title in the menus.
+  own centrepiece cut from its playfield, or a backglass
+  `tools/backbox_art.py` draws from your copy of each of the 13 tables, or a picture of yours (`saves/backbox/table1.png` ...); the Epic
+  Pinball title in the menus.
   It flashes with the table's jackpots, ramps and lanes, pulses through
   multiball and goes dark on a tilt. [How](docs/remaster.md#the-backbox).
 - **Straight to a table** (`--table N`): table N with a one-player game, in
