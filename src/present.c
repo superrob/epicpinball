@@ -92,6 +92,20 @@ static void make_backdrop(const uint32_t *f, int w, int h, int *bw, int *bh)
     *bw = W; *bh = H;
 }
 
+/* ---- an HD frame (hd.c's) ---------------------------------------------------------- */
+
+/* What the next frame presented is, when it is a table's HD picture (px):
+ * the game's own frame of the same view (the backdrop is made of that, and the
+ * CRT look has its rows, not four times as many), and the parts of the HD
+ * picture that changed since it was last presented, x, y, w, h each (n < 0:
+ * all of it), so that much is uploaded and not eight megabytes a frame. */
+static struct { const uint32_t *px, *low; int lw, lh; const int *rects; int n; } hd_hint;
+
+void present_hd(const uint32_t *px, const uint32_t *low, int lw, int lh, const int *rects, int n)
+{
+    hd_hint.px = px; hd_hint.low = low; hd_hint.lw = lw; hd_hint.lh = lh; hd_hint.rects = rects; hd_hint.n = n;
+}
+
 /* ---- drawing -------------------------------------------------------------------- */
 
 void present_rect(int cw, int ch, int w, int h, double aspect, int mode, int fill, RECT *r)
@@ -120,7 +134,7 @@ static const char k_hlsl[] =
 "Texture2D tb : register(t1);\n"                   /* backdrop */
 "SamplerState s_lin : register(s0);\n"
 "SamplerState s_pt : register(s1);\n"
-"cbuffer C : register(b0) { float2 src; float2 pad0; float4 pic; float4 cover;\n"
+"cbuffer C : register(b0) { float2 src; float2 rows; float4 pic; float4 cover;\n"
 "                           int mode; int look; int bars; int pad1;\n"
 "                           float2 win; int rot; int pad2; };\n"
 "struct V { float4 pos : SV_Position; float2 uv : TEXCOORD0; };\n"
@@ -136,9 +150,9 @@ static const char k_hlsl[] =
 "  return t0.Sample(s_lin, (fl + f) / src).rgb;\n"
 "}\n"
 "float3 crt(float2 uv, float2 px) {\n"
-"  float k = saturate((pic.w / src.y - 1.5) / 1.5);\n"
+"  float k = saturate((pic.w / rows.x - 1.5) / 1.5);\n"
 "  float3 col = sharp(uv);\n"
-"  float d = frac(uv.y * src.y) - 0.5;\n"
+"  float d = frac(uv.y * rows.x) - 0.5;\n"
 "  float beam = lerp(1.0, exp(-d * d * 8.0) * 1.6, k);\n"
 "  uint m = (uint)px.x % 3u;\n"
 "  float3 mask = m == 0u ? float3(1.25, 0.87, 0.87) : m == 1u ? float3(0.87, 1.25, 0.87)\n"
@@ -171,7 +185,7 @@ static const char k_hlsl[] =
 "  return float4(saturate(c), 1);\n"
 "}\n";
 
-typedef struct { ID3D11Texture2D *tex; ID3D11ShaderResourceView *srv; int w, h; } Tex;
+typedef struct { ID3D11Texture2D *tex; ID3D11ShaderResourceView *srv; int w, h; const uint32_t *held; } Tex;
 
 /* A window drawn into: its swap chain, and its own textures, so the
  * playfield and the scoreboard (or the DMD) do not remake one another's */
@@ -246,8 +260,20 @@ static int init(void)
     return 1;
 }
 
-static void upload(Tex *t, const uint32_t *px, int w, int h)
+/* rects: an HD picture's changed parts (n of them), when the texture holds
+ * the rest of it already; NULL for a whole picture */
+static void upload(Tex *t, const uint32_t *px, int w, int h, const int *rects, int n)
 {
+    const int part = rects && n >= 0 && t->tex && t->w == w && t->h == h && t->held == px;
+    t->held = rects ? px : NULL;
+    if (part) {
+        for (int i = 0; i < n; i++) {
+            const int *r = rects + 4 * i;
+            const D3D11_BOX b = { (UINT)r[0], (UINT)r[1], 0, (UINT)(r[0] + r[2]), (UINT)(r[1] + r[3]), 1 };
+            ID3D11DeviceContext_UpdateSubresource(d.ctx, (ID3D11Resource *)t->tex, 0, &b, px + (size_t)r[1] * w + r[0], w * 4, 0);
+        }
+        return;
+    }
     if (!t->tex || t->w != w || t->h != h) {
         if (t->srv) ID3D11ShaderResourceView_Release(t->srv);
         if (t->tex) ID3D11Texture2D_Release(t->tex);
@@ -269,21 +295,25 @@ static void draw(ID3D11RenderTargetView *rtv, int cw, int ch, Tex *frame, Tex *b
                  int w, int h, double aspect, const Present *s)
 {
     int bw, bh;
-    upload(frame, f, w, h);
-    if (s->bars) { make_backdrop(f, w, h, &bw, &bh); upload(back, back_buf, bw, bh); }
-    else if (!back->tex) upload(back, f, 1, 1);
+    const int hd = hd_hint.px == f;                    /* hd.c's picture: the game's own frame beside it */
+    const uint32_t *lf = hd ? hd_hint.low : f;
+    const int lw = hd ? hd_hint.lw : w, lh = hd ? hd_hint.lh : h;
+    static const int none[4];
+    upload(frame, f, w, h, hd ? (hd_hint.n < 0 ? none : hd_hint.rects) : NULL, hd ? hd_hint.n : 0);
+    if (s->bars) { make_backdrop(lf, lw, lh, &bw, &bh); upload(back, back_buf, bw, bh, NULL, 0); }
+    else if (!back->tex) upload(back, f, 1, 1, NULL, 0);
 
     const int rot = s->rot & 3, tw = rot & 1 ? ch : cw, th = rot & 1 ? cw : ch;
     RECT r; present_rect(tw, th, w, h, aspect, s->mode, s->stretch, &r);
     float covw = (float)tw, covh = (float)(tw / aspect);       /* the backdrop covers the window */
     if (covh < th) { covh = (float)th; covw = (float)(th * aspect); }
     struct {
-        float src[2], pad0[2], pic[4], cover[4];
+        float src[2], rows[2], pic[4], cover[4];
         int mode, look, bars, pad1;
         float win[2];
         int rot, pad2;
     } c = {
-        { (float)w, (float)h }, { 0, 0 },
+        { (float)w, (float)h }, { (float)lh, 0 },
         { (float)r.left, (float)r.top, (float)(r.right - r.left), (float)(r.bottom - r.top) },
         { (tw - covw) / 2, (th - covh) / 2, covw, covh },
         s->mode == PRESENT_INTEGER ? PRESENT_NEAREST : s->mode, s->look, s->bars, 0,
@@ -335,7 +365,10 @@ int present_window(HWND hw, const uint32_t *f, int w, int h, double aspect, cons
     if (!init()) return 0;
     RECT cr; GetClientRect(hw, &cr);
     int cw = cr.right, ch = cr.bottom;
-    if (cw <= 0 || ch <= 0) return 1;
+    if (cw <= 0 || ch <= 0) {                          /* nothing shown: an HD picture's next is whole again */
+        for (int i = 0; i < WINDOWS; i++) if (d.win[i].hwnd == hw) d.win[i].frame.held = NULL;
+        return 1;
+    }
     Win *v = NULL;
     for (int i = 0; i < WINDOWS && !v; i++) if (d.win[i].hwnd == hw) v = &d.win[i];
     for (int i = 0; i < WINDOWS && !v; i++) if (!d.win[i].hwnd) v = &d.win[i];
@@ -375,6 +408,7 @@ int present_window(HWND hw, const uint32_t *f, int w, int h, double aspect, cons
         v->cw = cw; v->ch = ch;
     }
     draw(v->rtv, cw, ch, &v->frame, &v->back, f, w, h, aspect, s);
+    hd_hint.px = NULL;
     IDXGISwapChain_Present(v->sc, 0, 0);
     return 1;
 }
@@ -395,7 +429,9 @@ int present_offscreen(const uint32_t *f, int w, int h, double aspect, const Pres
     td.Usage = D3D11_USAGE_STAGING; td.BindFlags = 0; td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
     ID3D11Device_CreateTexture2D(d.dev, &td, NULL, &st);
     ID3D11Device_CreateRenderTargetView(d.dev, (ID3D11Resource *)rt, NULL, &rtv);
+    d.off_frame.held = NULL;                            /* a shot: the whole picture */
     draw(rtv, ow, oh, &d.off_frame, &d.off_back, f, w, h, aspect, s);
+    hd_hint.px = NULL;
     ID3D11DeviceContext_CopyResource(d.ctx, (ID3D11Resource *)st, (ID3D11Resource *)rt);
     D3D11_MAPPED_SUBRESOURCE m;
     int ok = SUCCEEDED(ID3D11DeviceContext_Map(d.ctx, (ID3D11Resource *)st, 0, D3D11_MAP_READ, 0, &m));
@@ -417,6 +453,7 @@ typedef struct {
     SDL_Texture *frame, *back, *mid, *crt, *turn;
     int fw, fh, bw, bh, mw, mh, tw, th;
     int cx, cw, ch, csrc;                /* what crt was made for */
+    const uint32_t *held;                /* the HD picture frame holds, when it holds one */
 } Sdl;
 
 static Sdl win_sdl[2];                   /* the window; with --cabinet, the scoreboard's too */
@@ -496,9 +533,20 @@ static void sdl_draw(Sdl *p, SDL_Texture *dest, int cw, int ch, const uint32_t *
     RECT pr; present_rect(cw, ch, w, h, aspect, s->mode, s->stretch, &pr);
     SDL_Rect d = { (int)pr.left, (int)pr.top, (int)(pr.right - pr.left), (int)(pr.bottom - pr.top) };
 
+    const int hd = hd_hint.px == f;                    /* hd.c's picture: the game's own frame beside it */
+    const uint32_t *lf = hd ? hd_hint.low : f;
+    const int lw = hd ? hd_hint.lw : w, lh = hd ? hd_hint.lh : h;
+    const int part = hd && hd_hint.n >= 0 && p->frame && p->fw == w && p->fh == h && p->held == f;
     SDL_Texture *t = sized(p, &p->frame, &p->fw, &p->fh, w, h, SDL_TEXTUREACCESS_STREAMING);
-    SDL_UpdateTexture(t, NULL, s->look ? vivid(f, w * h) : f, w * 4);
-    if (s->mode == PRESENT_SHARP || s->mode == PRESENT_CRT) {
+    if (part)                                          /* the rest of it is there already */
+        for (int i = 0; i < hd_hint.n; i++) {
+            const int *q = hd_hint.rects + 4 * i;
+            const SDL_Rect u = { q[0], q[1], q[2], q[3] };
+            SDL_UpdateTexture(t, &u, f + (size_t)q[1] * w + q[0], w * 4);
+        }
+    else SDL_UpdateTexture(t, NULL, s->look && !hd ? vivid(f, w * h) : f, w * 4);   /* an HD picture has its look already */
+    p->held = hd ? f : NULL;
+    if ((s->mode == PRESENT_SHARP || s->mode == PRESENT_CRT) && !(hd && d.w / w <= 1 && d.h / h <= 1)) {
         /* sharp-bilinear: whole multiples with nearest, the rest of the way bilinear */
         int kx = d.w / w > 1 ? d.w / w : 1, ky = d.h / h > 1 ? d.h / h : 1;
         SDL_Texture *m = sized(p, &p->mid, &p->mw, &p->mh, w * kx, h * ky, SDL_TEXTUREACCESS_TARGET);
@@ -510,9 +558,9 @@ static void sdl_draw(Sdl *p, SDL_Texture *dest, int cw, int ch, const uint32_t *
     SDL_SetRenderTarget(r, dest);
     SDL_SetRenderDrawColor(r, 0, 0, 0, 255);
     SDL_RenderClear(r);
-    if (s->bars && w >= 8 && h >= 8) {              /* the blur is of an eighth-size copy */
+    if (s->bars && lw >= 8 && lh >= 8) {            /* the blur is of an eighth-size copy */
         int bw, bh;
-        make_backdrop(f, w, h, &bw, &bh);
+        make_backdrop(lf, lw, lh, &bw, &bh);
         SDL_Texture *b = sized(p, &p->back, &p->bw, &p->bh, bw, bh, SDL_TEXTUREACCESS_STREAMING);
         SDL_UpdateTexture(b, NULL, back_buf, bw * 4);
         SDL_SetTextureScaleMode(b, SDL_ScaleModeLinear);
@@ -524,7 +572,7 @@ static void sdl_draw(Sdl *p, SDL_Texture *dest, int cw, int ch, const uint32_t *
     SDL_SetTextureScaleMode(t, s->mode == PRESENT_NEAREST || s->mode == PRESENT_INTEGER
                                ? SDL_ScaleModeNearest : SDL_ScaleModeLinear);
     SDL_RenderCopy(r, t, NULL, &d);
-    if (s->mode == PRESENT_CRT) crt_overlay(p, &d, h);
+    if (s->mode == PRESENT_CRT) crt_overlay(p, &d, lh);
 }
 
 /* The picture turned s->rot quarters clockwise: drawn upright at the turned
@@ -573,8 +621,9 @@ int present_window(SDL_Window *wnd, const uint32_t *f, int w, int h, double aspe
     if (!p) return 0;
     int cw, ch;
     SDL_GetRendererOutputSize(p->r, &cw, &ch);
-    if (cw <= 0 || ch <= 0) return 1;
+    if (cw <= 0 || ch <= 0) { p->held = NULL; hd_hint.px = NULL; return 1; }
     sdl_turned(p, cw, ch, f, w, h, aspect, s);
+    hd_hint.px = NULL;
     SDL_RenderPresent(p->r);
     return 1;
 }
@@ -597,6 +646,7 @@ int present_offscreen(const uint32_t *f, int w, int h, double aspect, const Pres
     p.r = sf ? SDL_CreateSoftwareRenderer(sf) : NULL;
     if (!p.r) { SDL_FreeSurface(sf); return 0; }
     sdl_turned(&p, ow, oh, f, w, h, aspect, s);
+    hd_hint.px = NULL;
     SDL_RenderPresent(p.r);
     for (int y = 0; y < oh; y++) {
         const uint32_t *row = (const uint32_t *)((const uint8_t *)sf->pixels + (size_t)y * sf->pitch);

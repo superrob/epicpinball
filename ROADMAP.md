@@ -35,6 +35,21 @@
   `tools/backbox_art.py` draws table 1's (each table's own figure and
   lettering); until then they show the cut, and table 8's is little more
   than its marble.
+- **HD tables** (`--hd`), from here:
+  - the HD plunger with a real cabinet's sensor (scripted so far), and
+    without `--hd`: there the plunger is still the game's, which follows a
+    sensor only while a ball waits, a pixel a frame;
+  - small lettering on tables 1-8 and 10-13: the model misreads some, and
+    only table 9's rectangles take xBR's picture so far (`GENTLE` in
+    `tools/hd_tables.py`); each table looked at, as the backglasses were;
+  - the game's own frame drawn under the HD page, the HD page clear where
+    the game's pixel is to show: Enigma (table 8), whose marble moves by
+    the palette and is left out today, would then cost nothing, as would
+    every pixel that falls back;
+  - the scrolling view, which still shows the game's own picture;
+  - on a real cabinet, and the Direct3D presenter's part on Windows (it
+    compiles; headless it is the same picture);
+  - a setup step that builds the pages, for those who want them.
 - **Cabinet mode on more cabinets**: it works on one real cabinet under KDE,
   on table 1, with the scoreboard placed on the second display, and is tested
   on virtual displays. wlroots compositors and SDL2 proper (not sdl2-compat)
@@ -58,8 +73,9 @@
 ## Out of scope
 
 - The `DEMO\` folder's shareware build (a different `PINBALL.EXE`/`EP1.EXE`).
-- Changing the game: no hi-res playfield. The tables are drawn as 320-pixel
-  bitmaps; there is nothing to redraw at higher resolution. The whole-table
-  view shows more of the game's own picture, which is as far as it goes.
+- Changing the game. Its tables are 320-pixel bitmaps and stay so: `--hd`
+  (docs/remaster.md) lays a page upscaled from them over the same picture
+  and falls back to the game's pixel wherever the two differ; it draws no
+  table anew, and the game underneath is untouched.
 - Glow on the lamps, as the SimCity 2000 recomp has: the lamps are not the
   brightest colours on these tables, the plastics are (docs/remaster.md).

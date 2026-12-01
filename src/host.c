@@ -35,6 +35,7 @@
 #include "keys.h"
 #include "hud.h"
 #include "backbox.h"
+#include "hd.h"
 #include <ctype.h>
 #ifdef _WIN32
 #include <windows.h>
@@ -55,6 +56,8 @@ static uint32_t big[FRAME_MAX];
 static int fw = 320, fh = 200;
 static double frame_aspect = 4.0 / 3;
 static int table_up;                   /* --cabinet: the playfield is a table, not a menu */
+
+static int hd_view;                    /* --hd: the frame is a table's page, and hd.c has its picture four times the size */
 
 static uint32_t score[FRAME_MAX];      /* --cabinet's second screen */
 static int sw = 320, sh = 29;
@@ -147,14 +150,32 @@ static void compose_view(void)
     if (g_opt.cabinet) {
         table_up = vga_compose_playfield(frame, &fw, &fh);
         frame_aspect = table_up ? (double)fw / fh : 4.0 / 3;   /* square pixels; the menus' 4:3 */
+        hd_view = table_up && !g_opt.classic && hd_frame(frame, fw, fh, 0, S.look);
         compose_score();
         return;
     }
     if (holding) return;
-    if (S.whole && !g_opt.classic && vga_compose_table(frame, &fw, &fh)) frame_aspect = (double)fw / fh;
+    int whole = 0;
+    if (S.whole && !g_opt.classic && vga_compose_table(frame, &fw, &fh)) { frame_aspect = (double)fw / fh; whole = 1; }
     else compose();
     if (dmd_on() && vga_bar_row() >= 0)                /* with a DMD: hidden ones off the bar too (9-13) */
         dmd_bar_hide(frame + vga_bar_row() * fw, fw, fh - vga_bar_row());
+    hd_view = whole && hd_frame(frame, fw, fh, 1, S.look);
+}
+
+void present_hd(const uint32_t *px, const uint32_t *low, int lw, int lh, const int *rects, int n);   /* present.c */
+
+/* What the playfield's window shows: the game's frame, or its HD picture.
+ * `changed`: tell the presenter which parts of that changed (a window's
+ * picture, frame after frame); else it is all new to whoever gets it. */
+static const uint32_t *view(int *w, int *h, Present *v, int changed)
+{
+    static int rects[4 * 128];
+    const uint32_t *px = hd_view ? hd_picture(w, h) : NULL;   /* asked each time: it goes when its table ends */
+    if (!px) { *w = fw; *h = fh; return frame; }
+    present_hd(px, frame, fw, fh, rects, changed ? hd_changed(rects, 128) : -1);
+    v->look = 0;                                       /* its colours have the look already */
+    return px;
 }
 
 /* Over the picture the player sees, after compose_view (shots and
@@ -169,6 +190,7 @@ static void compose_hud(void)
     if (holding || fw != 320 || !vga_table_up() || !nudge_now(&x, &y)) return;   /* a table: not the menus, nor the text screen */
     if (!nudge_traced() && !pad_nudge_indicator()) return;
     hud_nudge(frame, fw, fh, frame_aspect * fh / fw, x, y, nudge_get_settings()->dead, pad_nudge_range());
+    hd_view = 0;                                       /* it is drawn on the game's frame: that one is shown */
 }
 
 /* How the playfield is drawn: stretched (F5) only while a table is up, the
@@ -695,8 +717,10 @@ static void show(HWND hw, const uint32_t *px, int w, int h, double aspect, const
 
 static void paint(void)
 {
-    const Present v = playfield_how();
-    show(wnd, frame, fw, fh, frame_aspect, &v);
+    Present v = playfield_how();
+    int w, h;
+    const uint32_t *px = view(&w, &h, &v, 1);
+    show(wnd, px, w, h, frame_aspect, &v);
 }
 
 static void menu(int x, int y);
@@ -1115,7 +1139,10 @@ static void window_frame(void)
     compose_hud();
     if (g_opt.cabinet) cabinet_present();
     else {
+        const uint64_t t0 = host_us();
         paint();
+        if (host_us() - t0 > 1000)
+            trace("[present] slow at %llu ms: the picture %u us\n", (unsigned long long)(emu_us() / 1000), (unsigned)(host_us() - t0));
         if (board.wnd && IsWindowVisible(board.wnd) && (dmd_new || board.dirty)) {
             show(board.wnd, dmd_big, DMD_W * DMD_S, DMD_H * DMD_S, 4.0, &board.how);
             dmd_new = board.dirty = 0;
@@ -1454,7 +1481,7 @@ static void cabinet_open(void)
         present_window(board.wnd, score, sw, sh, (double)sw / sh, &board.how);
     }
     SDL_ShowWindow(wnd);
-    { const Present v = playfield_how(); present_window(wnd, frame, fw, fh, frame_aspect, &v); }
+    { Present v = playfield_how(); int w, h; const uint32_t *px = view(&w, &h, &v, 1); present_window(wnd, px, w, h, frame_aspect, &v); }
     SDL_RaiseWindow(wnd);
     SDL_ShowCursor(SDL_DISABLE);
     board.dirty = 1;
@@ -1484,7 +1511,7 @@ static void cabinet_event(const SDL_WindowEvent *e)
 static void cabinet_present(void)
 {
     uint64_t t0 = host_us();
-    { const Present v = playfield_how(); present_window(wnd, frame, fw, fh, frame_aspect, &v); }
+    { Present v = playfield_how(); int w, h; const uint32_t *px = view(&w, &h, &v, 1); present_window(wnd, px, w, h, frame_aspect, &v); }
     uint64_t t1 = host_us(), t2 = t1;
     Present how = S;
     how.rot = how.bars = how.stretch = 0;            /* upright, black round it */
@@ -1616,8 +1643,13 @@ static void window_frame(void)
     compose_hud();
     if (g_opt.cabinet) cabinet_present();
     else {
-        const Present v = playfield_how();
-        present_window(wnd, frame, fw, fh, frame_aspect, &v);
+        Present v = playfield_how();
+        int w, h;
+        const uint64_t t0 = host_us();
+        const uint32_t *px = view(&w, &h, &v, 1);
+        present_window(wnd, px, w, h, frame_aspect, &v);
+        if (host_us() - t0 > 1000)
+            trace("[present] slow at %llu ms: the picture %u us\n", (unsigned long long)(emu_us() / 1000), (unsigned)(host_us() - t0));
         if (board.wnd && (dmd_new || board.dirty)) {
             present_window(board.wnd, dmd_big, DMD_W * DMD_S, DMD_H * DMD_S, 4.0, &board.how);
             dmd_new = board.dirty = 0;
@@ -1703,8 +1735,10 @@ static void plunger_poll(void)
     else {                           /* switched off in the ini while the game runs */
         plunger_let_go();
         plunger_used = 0;
+        hd_plunger(-1);
         return;
     }
+    hd_plunger(in.have ? in.pos : -1);   /* --hd draws its plunger where the sensor is */
     if (!plunger_used) {
         plunger_init(&plunger);
         watch_wanted();
@@ -1838,6 +1872,22 @@ static void write_bmp(const char *path, const uint32_t *px, int w, int h)
     fclose(f);
 }
 
+/* 8 bits a pixel, pal its 256 colours (r, g, b) */
+static void write_bmp8(const char *path, const uint8_t *px, int w, int h, const uint8_t *pal)
+{
+    FILE *f = fopen(path, "wb");
+    if (!f) return;
+    const uint32_t row = (uint32_t)(w + 3) & ~3u, img = row * h, off = 54 + 1024, sz = off + img, hs = 40, zero = 0, n = 256;
+    const int32_t bw = w, bh = -h; const uint16_t planes = 1, bpp = 8;
+    fwrite("BM", 1, 2, f); fwrite(&sz, 4, 1, f); fwrite(&zero, 4, 1, f); fwrite(&off, 4, 1, f);
+    fwrite(&hs, 4, 1, f); fwrite(&bw, 4, 1, f); fwrite(&bh, 4, 1, f); fwrite(&planes, 2, 1, f);
+    fwrite(&bpp, 2, 1, f); fwrite(&zero, 4, 1, f); fwrite(&img, 4, 1, f);
+    fwrite(&zero, 4, 1, f); fwrite(&zero, 4, 1, f); fwrite(&n, 4, 1, f); fwrite(&zero, 4, 1, f);
+    for (int i = 0; i < 256; i++) { const uint8_t q[4] = { pal[i * 3 + 2], pal[i * 3 + 1], pal[i * 3], 0 }; fwrite(q, 1, 4, f); }
+    for (int y = 0; y < h; y++) { fwrite(px + y * w, 1, w, f); fwrite(&zero, 1, row - w, f); }
+    fclose(f);
+}
+
 static void write_view(const char *path, const uint32_t *f, int w, int h, double aspect, const Present *s)
 {
     if (g_opt.present_w > 0) {
@@ -1861,11 +1911,21 @@ static void write_view(const char *path, const uint32_t *f, int w, int h, double
 void host_snapshot(const char *path)
 {
     compose_view();
-    const Present v = playfield_how();
-    write_view(path, frame, fw, fh, frame_aspect, &v);
+    Present v = playfield_how();
+    int vw, vh;
+    const uint32_t *vpx = view(&vw, &vh, &v, 0);        /* with --hd, the HD picture */
+    write_view(path, vpx, vw, vh, frame_aspect, &v);
     size_t n = strlen(path);
     if (n >= 4 && !_stricmp(path + n - 4, ".bmp")) n -= 4;
     char second[600];
+    if (g_opt.shot_pages) {                          /* NAME-page.bmp: the table's page, its own bytes */
+        static uint8_t page[320 * 400], pal[768];
+        int pw, ph;
+        if (vga_page_bytes(page, &pw, &ph, pal, 0)) {
+            snprintf(second, sizeof second, "%.*s-page.bmp", (int)n, path);
+            write_bmp8(second, page, pw, ph, pal);
+        }
+    }
     if (dmd_on()) {                                  /* NAME-dmd.bmp: the 128x32 picture itself */
         snprintf(second, sizeof second, "%.*s-dmd.bmp", (int)n, path);
         write_bmp(second, dmd_px, DMD_W, DMD_H);

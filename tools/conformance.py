@@ -21,6 +21,7 @@ quietly; --update records a new, higher figure.
 import json
 import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -419,6 +420,162 @@ def scenario_backbox(out):
     ]
 
 
+HD_CHECKS = 10           # scenario_hd's
+
+
+def hd_tool():
+    """tools/hd_tables.py needs numpy and Pillow, as tools/backbox_art.py does"""
+    try:
+        import numpy, PIL                               # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
+def scenario_hd(out):
+    """--hd, with HD pages that are only the page's own pixels four times
+    (tools/hd_tables.py --scaler nearest, into the run's save folder): the
+    picture must then be the game's own, each pixel four times, byte for
+    byte, whatever is on the table -- lamps, the ball, the plunger pulled
+    and let go and a flipper on its way (the script's first of each, frame
+    by frame), table 1 dimmed between balls. That is the rule src/hd.c
+    keeps: an HD pixel only where the page's byte is the one it was made
+    from. The one thing --hd draws that the game does not: with a cabinet's
+    plunger (a scripted sensor here), the HD plunger is where that is. So
+    the picture then differs from the game's, in the plunger's window and
+    nowhere else."""
+    def four_times(path):
+        d = open(path, 'rb').read()
+        w, h = struct.unpack_from('<ii', d, 18)
+        h = abs(h)
+        rows = []
+        for y in range(h):
+            row = d[54 + y * w * 4:54 + (y + 1) * w * 4]
+            rows.append(b''.join(row[i:i + 4] * 4 for i in range(0, len(row), 4)) * 4)
+        return w * 4, h * 4, b''.join(rows)
+
+    def same(lo, hi, names):
+        n = 0
+        for k in names:
+            a, b = os.path.join(lo, k + '.bmp'), os.path.join(hi, k + '.bmp')
+            if not (os.path.exists(a) and os.path.exists(b)):
+                continue
+            w, h, px = four_times(a)
+            d = open(b, 'rb').read()
+            n += struct.unpack_from('<ii', d, 18) == (w, -h) and d[54:] == px
+        return n == len(names)
+
+    def differs(lo, hi, window):
+        """where hi (an --hd picture) is not lo four times the size: (in the window, outside it), in pixels"""
+        w, h, px = four_times(lo)
+        d = open(hi, 'rb').read()
+        if struct.unpack_from('<ii', d, 18) != (w, -h):
+            return 0, 1
+        x0, y0, x1, y1 = (v * 4 for v in window)
+        inside = outside = 0
+        for y in range(h):
+            a, b = px[y * w * 4:(y + 1) * w * 4], d[54 + y * w * 4:54 + (y + 1) * w * 4]
+            if a == b:
+                continue
+            for x in range(w):
+                if a[x * 4:x * 4 + 4] != b[x * 4:x * 4 + 4]:
+                    if x0 <= x < x1 and y0 <= y < y1:
+                        inside += 1
+                    else:
+                        outside += 1
+        return inside, outside
+
+    res = []
+    dim = flip = pulled = False
+    window = None
+    for n, views in ((1, (('cabinet', ['--cabinet']),)), (9, (('cabinet', ['--cabinet']), ('whole', ['--whole-table'])))):
+        keys, p, end = table_keys(n)
+        shots = {f's{k:02d}': p + 1500 + k * 2200 for k in range(12)}
+        shots.update({f'f{k:02d}': p + 3900 + 15 * k for k in range(24)})     # the left flipper, pressed at p + 4000 for 150 ms
+        shots.update({f'g{k:02d}': p + 1950 + 70 * k for k in range(24)})     # the plunger: Space from p + 2000 for 1.5 s
+        shots['q'] = p + 5000                                                 # the ball in play
+        for view, extra in views:
+            lo, hi = os.path.join(out, f'table{n}-{view}'), os.path.join(out, f'table{n}-{view}-hd')
+            pages = os.path.join(hi, 'save', 'hd')
+            os.makedirs(pages, exist_ok=True)
+            os.makedirs(lo, exist_ok=True)
+            made = subprocess.run([sys.executable, os.path.join(ROOT, 'tools', 'hd_tables.py'), '--scaler', 'nearest',
+                                   '--out', pages, str(n)], cwd=ROOT, capture_output=True)
+            run(lo, end / 1000, keys, shots, extra)
+            _, log = run(hi, end / 1000, keys, shots, extra + ['--hd'])
+            ok = made.returncode == 0 and f'[hd] table {n}: ' in log and same(lo, hi, sorted(shots))
+            what = "--cabinet's playfield" if view == 'cabinet' else 'the whole table, its scoreboard under it'
+            res.append((f'hd: table {n}, {what}: with pages of its own pixels, the game\'s own picture four times the size', ok))
+            if n == 1:
+                lv = [luma(read_bmp(os.path.join(lo, k + '.bmp'))) for k in sorted(shots) if os.path.exists(os.path.join(lo, k + '.bmp'))]
+                dim = bool(lv) and min(lv) < 0.7 * max(lv)
+            if n == 9 and view == 'cabinet':                # its foot (the flippers), as different pictures
+                foot = {bytes(open(f, 'rb').read()[54 + 340 * 320 * 4:]) for f in
+                        (os.path.join(lo, f'f{k:02d}.bmp') for k in range(24)) if os.path.exists(f)}
+                flip = len(foot) >= 4
+                m = re.search(r'a plunger at (\d+),(\d+) (\d+)x(\d+) pulled', made.stdout.decode('latin-1'))
+                if m:                                       # the plunger's window, as the tool found it
+                    x, y, pw, ph = (int(v) for v in m.groups())
+                    window = (x, y, x + pw, y + ph)
+                    lane = set()
+                    for k in range(24):
+                        f = os.path.join(lo, f'g{k:02d}.bmp')
+                        if os.path.exists(f):
+                            d = open(f, 'rb').read()
+                            lane.add(b''.join(d[54 + (r * 320 + x) * 4:54 + (r * 320 + x + pw) * 4] for r in range(y, y + ph)))
+                    pulled = len(lane) >= 4
+    res.append(('hd: table 1 dimmed between balls was among those frames (its HD page goes through the palette)', dim))
+    res.append(('hd: table 9\'s flipper at rest, on its way and up was among those frames', flip))
+    res.append(('hd: table 9\'s plunger at rest, on its way back and pulled was among those frames', pulled))
+
+    # A cabinet's plunger, scripted. Pulled with the ball in play: the game does not move its own (no ball waits), the
+    # HD one is pulled back. Pulled with a ball waiting: the game's follows a pixel a frame, the HD one is there at once.
+    n = 9
+    keys, p, end = table_keys(n)
+    lo, hi = os.path.join(out, f'table{n}-cabinet'), os.path.join(out, f'table{n}-cabinet-hd')
+    early = ','.join(k for k in keys.split(',') if int(k.split(':')[0]) <= p)
+    runs = {}
+    for name, extra, k, seconds, shots, trace in (
+            ('sensor', [], keys, p + 5100, {'s00': p + 1500, 'g05': p + 2300, 'g12': p + 2790, 'f08': p + 4020, 'q': p + 5000},
+             f'0:0,{p + 4400}:0,{p + 4500}:100,{p + 5100}:100'),
+            ('waiting', [], early, p + 1700, {'w0': p + 900, 'w1': p + 1160, 'w2': p + 1600},
+             f'0:0,{p + 1000}:0,{p + 1100}:100,{p + 1700}:100')):
+        for hd in (0, 1):
+            d = os.path.join(out, f'{name}{"-hd" if hd else ""}')
+            os.makedirs(os.path.join(d, 'save', 'hd'), exist_ok=True)
+            if hd and os.path.exists(os.path.join(hi, 'save', 'hd', f'table{n}.hd')):
+                shutil.copy(os.path.join(hi, 'save', 'hd', f'table{n}.hd'), os.path.join(d, 'save', 'hd'))
+            run(d, seconds / 1000, k, shots, ['--cabinet', '--plunger-trace', trace] + (['--hd'] if hd else []))
+            runs[name, hd] = d
+    data = lambda d, k: open(os.path.join(d, k + '.bmp'), 'rb').read() if os.path.exists(os.path.join(d, k + '.bmp')) else k.encode()
+    rest = ('s00', 'g05', 'g12', 'f08')
+    res.append(('hd: a cabinet\'s plunger at rest changes no pixel of it',
+                all(data(runs['sensor', 1], k) == data(hi, k) and data(runs['sensor', 0], k) == data(lo, k) for k in rest)))
+    ok = False
+    if window and os.path.exists(os.path.join(runs['sensor', 1], 'q.bmp')) and os.path.exists(os.path.join(lo, 'q.bmp')):
+        inside, outside = differs(os.path.join(lo, 'q.bmp'), os.path.join(runs['sensor', 1], 'q.bmp'), window)
+        ok = data(runs['sensor', 0], 'q') == data(lo, 'q') and inside > 200 and not outside
+    res.append(('hd: a cabinet\'s plunger pulled with the ball in play: the game\'s picture is as it was, '
+                'the HD plunger is pulled back, and nothing else differs', ok))
+    ok = False
+    if window and all(os.path.exists(os.path.join(runs['waiting', h], k + '.bmp')) for h in (0, 1) for k in ('w0', 'w1', 'w2')):
+        a, b = runs['waiting', 0], runs['waiting', 1]
+        before = differs(os.path.join(a, 'w0.bmp'), os.path.join(b, 'w0.bmp'), window)
+        ahead = differs(os.path.join(a, 'w1.bmp'), os.path.join(b, 'w1.bmp'), window)
+        ok = (before == (0, 0) and ahead[0] > 200 and not ahead[1]
+              and not differs(os.path.join(a, 'w2.bmp'), os.path.join(b, 'w2.bmp'), window)[1]
+              and data(a, 'w2') != data(a, 'w0'))           # the game's own did follow: a ball was waiting
+    res.append(('hd: pulled with a ball waiting: the HD plunger is there before the game\'s, and nothing else differs', ok))
+    d = os.path.join(out, 'damaged')
+    os.makedirs(os.path.join(d, 'save', 'hd'), exist_ok=True)
+    open(os.path.join(d, 'save', 'hd', 'table9.hd'), 'wb').write(b'EPHD\x04\0\0\0\x10\0\0\0not one')
+    keys, p, _ = table_keys(9)
+    code, log = run(d, (p + 3000) / 1000, keys, {'s': p + 2500}, ['--cabinet', '--hd'])
+    w = read_bmp(os.path.join(d, 's.bmp'))[0] if os.path.exists(os.path.join(d, 's.bmp')) else 0
+    res.append(('hd: a damaged HD page is refused, and the game shows its own picture', code == 0 and 'a damaged HD page' in log and w == 320))
+    return res
+
+
 def scenario_feedback(out, n, plain_dir):
     """Cabinet feedback and the analog plunger, on a table of each layout. The
     script is scenario_table's, so the keys say what must be felt, and that
@@ -588,6 +745,11 @@ def main():
             print(f'SKIP  backbox: with the cabinet checks ({BACKBOX_CHECKS} checks)')
         else:
             results += scenario_backbox(sub('backbox'))
+        if not hd_tool():
+            skipped += HD_CHECKS
+            print(f'SKIP  hd: tools/hd_tables.py needs numpy and Pillow ({HD_CHECKS} checks)')
+        else:
+            results += scenario_hd(sub('hd'))
         results += scenario_setup(sub('setup'))
         results += scenario_determinism(sub('det'))
     for name, ok in results:

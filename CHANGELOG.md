@@ -7,6 +7,41 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **HD tables** (`--hd`; `hd` in `[modes]`; optional): a table's page at
+  four times its size, 1280 pixels across, in `--cabinet`'s playfield and in
+  the whole table. `tools/hd_tables.py` builds `work/hd/table1.hd` ..
+  `table13.hd` once, from your own copy: the table's page as its bytes
+  (`--shot-pages`, new), with every lamp out and with every lamp lit (the
+  lamps' pictures come from each table's sprite table), and each flipper's
+  three pictures on its way, taken frame by frame through a press, each
+  through the
+  scaler whole (the plunger and the ball, which move over the page, on
+  black and on white, to know how much of each HD pixel is their own) -- Real-ESRGAN's anime model by default (run with torch and
+  spandrel, on the CPU, the model checked by its SHA-256), ffmpeg's xBR, or
+  each pixel four times. Each HD pixel is kept as a mix of two palette
+  entries, so the page goes through the palette as it is and fades, dims
+  and flashes with the table. `src/hd.c` upscales nothing: it shows an HD
+  pixel only where the page's byte is the byte it was made from (a flipper
+  off its rest: the picture of it the page is most like), and the game's
+  own pixel (a table's own messages) anywhere else; it redraws and uploads only what changed. The plunger
+  (one picture the game moves down its window, on every table) and the ball
+  (its picture from the table's program, found on the page) are upscaled
+  once and laid over the HD page where the page has them. With a cabinet's
+  plunger the HD plunger is drawn where the sensor is, to a quarter of a
+  pixel, with a ball waiting or not: the game moves its own only while one
+  waits, a pixel a frame. And all the way down its window at a full pull,
+  where the game's own stops part way on nine tables; the launch is as
+  strong as before. Lettering the
+  model misreads takes xBR's picture, per table (table 9's so far), and so
+  do the coil springs of seven tables' plungers. Enigma
+  (table 8), whose marble is 86% of its page and moves by the palette 17
+  times a second, is left out and shows the game's own picture. A page
+  in the save folder's `hd/` is taken first. The settings tool has the
+  mode. Ten conformance checks and a self-test: with pages of the game's
+  own pixels, `--hd` is the game's picture byte for byte, and with a
+  scripted cabinet's plunger it differs in the plunger's window only. Not
+  yet: the scrolling view, the Direct3D part run on Windows, a real
+  cabinet's plunger.
 - **A backbox screen** (`--backbox`, with `--cabinet`; `backbox` in
   `[modes]`): a third window filling the backbox's display, the scoreboard or
   DMD at its foot unless placed. On a table it shows the table's own art --

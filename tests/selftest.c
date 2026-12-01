@@ -23,6 +23,7 @@
 #include "ini.h"
 #include "keys.h"
 #include "hud.h"
+#include "hd.h"
 #include "vpx_import.h"
 #include <assert.h>
 #ifndef _WIN32
@@ -1612,6 +1613,387 @@ static void test_hud(void)
     #undef AT
 }
 
+/* hd.c: a table's page at four times its size. A tableN.hd made here, its
+ * HD pages only the page's own pixels four times: whatever the game then
+ * has on its page, the picture must be the game's own, each pixel four
+ * times -- hd.c shows an HD pixel only where the page is as it was made
+ * from. Then mixes, which lamp page is taken, a flipper's pictures, the
+ * plunger and the ball laid over the page, and what it says changed. */
+static size_t hd_file(uint8_t *f, const uint8_t *raw, size_t n)
+{
+    size_t o = 12;
+    memcpy(f, "EPHD\x04\0\0\0", 8);
+    f[8] = (uint8_t)n; f[9] = (uint8_t)(n >> 8); f[10] = (uint8_t)(n >> 16); f[11] = (uint8_t)(n >> 24);
+    f[o++] = 0x78; f[o++] = 0x01;                                  /* zlib, stored blocks */
+    uint32_t a = 1, b = 0;
+    for (size_t i = 0; i < n; i++) { a = (a + raw[i]) % 65521; b = (b + a) % 65521; }
+    for (size_t at = 0; at < n || !n; ) {
+        const size_t len = n - at > 65535 ? 65535 : n - at;
+        f[o++] = at + len == n;
+        f[o++] = (uint8_t)len; f[o++] = (uint8_t)(len >> 8); f[o++] = (uint8_t)~len; f[o++] = (uint8_t)(~len >> 8);
+        memcpy(f + o, raw + at, len); o += len; at += len;
+        if (at == n) break;
+    }
+    f[o++] = (uint8_t)(b >> 8); f[o++] = (uint8_t)b; f[o++] = (uint8_t)(a >> 8); f[o++] = (uint8_t)a;
+    return o;
+}
+
+static void test_hd(void)
+{
+    enum { W = 40, H = 36, S = 4, NMIX = 258, LX = 8, LY = 4, LW = 12, LH = 8, PX = 24, PY = 20, PW = 8, PH = 6,
+           NX = 2, NY = 16, NW = 4, NH = 16, NMAX = 6, NFULL = 12,  /* the plunger's window, how far the game pulls it and a cabinet */
+           BW = 9, BH = 9, BN = 45 };                               /* the ball: 7 by 7 less its corners, and a pixel round it */
+    static uint8_t raw[12 + 2 * W * H + 8 + 4 * NMIX + 4 * W * H * S * S + 2 + 10 + PW * PH + 2 * (PW * PH + 2 * PW * PH * S * S)
+                       + 2 + 12 + 3 * NW * NH + 5 * NW * NH * S * S + 2 + 4 + BW * BH + 3 * BW * BH * S * S],
+                   file[sizeof raw + 64];
+    static uint8_t page[W * H], pal[768];
+    static uint32_t under[W * 3];
+    uint32_t seed = 12345;
+    #define RND() (seed = seed * 1664525u + 1013904223u, (uint8_t)(seed >> 24))
+    uint8_t *p = raw;
+    const uint16_t head[4] = { W, H, S, 1 };
+    for (int i = 0; i < 4; i++) { *p++ = (uint8_t)head[i]; *p++ = (uint8_t)(head[i] >> 8); }
+    *p++ = (uint8_t)NMIX; *p++ = NMIX >> 8; *p++ = 0; *p++ = 0;
+    uint8_t *base = p, *lit = p + W * H;
+    for (int i = 0; i < W * H; i++) base[i] = (uint8_t)(RND() % 200);              /* 200 to 255: never on a page */
+    memcpy(lit, base, W * H);
+    for (int y = LY; y < LY + LH; y++)
+        for (int x = LX; x < LX + LW; x++) if ((x + y) % 3) lit[y * W + x] = (uint8_t)(base[y * W + x] ^ 1);   /* a third of the lamp the same lit */
+    p += 2 * W * H;
+    const uint16_t lamp[4] = { LX, LY, LW, LH };
+    for (int i = 0; i < 4; i++) { *p++ = (uint8_t)lamp[i]; *p++ = (uint8_t)(lamp[i] >> 8); }
+    uint8_t *mix = p;
+    for (int i = 0; i < 256; i++) { mix[4 * i] = mix[4 * i + 1] = (uint8_t)i; mix[4 * i + 2] = mix[4 * i + 3] = 0; }
+    mix[4 * 256] = 10; mix[4 * 256 + 1] = 20; mix[4 * 256 + 2] = 3; mix[4 * 256 + 3] = 0;       /* 5/8 of 10, 3/8 of 20 */
+    mix[4 * 257] = 30; mix[4 * 257 + 1] = 40; mix[4 * 257 + 2] = 8; mix[4 * 257 + 3] = 0;       /* all 40 */
+    p += 4 * NMIX;
+    uint8_t *code[2] = { p, p + 2 * W * H * S * S };
+    for (int k = 0; k < 2; k++)
+        for (int y = 0; y < H * S; y++)
+            for (int x = 0; x < W * S; x++) {
+                code[k][2 * (y * W * S + x)] = (k ? lit : base)[(y / S) * W + x / S];
+                code[k][2 * (y * W * S + x) + 1] = 0;
+            }
+    /* a flipper: two pictures of it on its way, bytes the page has nowhere else; its corners are not its own */
+    p = code[1] + 2 * W * H * S * S;
+    const uint16_t part[5] = { PX, PY, PW, PH, 2 };
+    *p++ = 1; *p++ = 0;
+    for (int i = 0; i < 5; i++) { *p++ = (uint8_t)part[i]; *p++ = (uint8_t)(part[i] >> 8); }
+    uint8_t *pmask = p, *pref[2], *pcode[2];
+    for (int y = 0; y < PH; y++) for (int x = 0; x < PW; x++) *p++ = !((x == 0 || x == PW - 1) && (y == 0 || y == PH - 1));
+    for (int k = 0; k < 2; k++) {
+        pref[k] = p;
+        for (int y = 0; y < PH; y++) for (int x = 0; x < PW; x++) *p++ = (uint8_t)(200 + 20 * k + (x + y) % 16);
+        pcode[k] = p;
+        for (int y = 0; y < PH * S; y++) for (int x = 0; x < PW * S; x++) { *p++ = pref[k][(y / S) * PW + x / S]; *p++ = 0; }
+    }
+    /* the plunger: a picture four wide whose first column is not its own, over a lane of other bytes; at rest on the page */
+    const uint16_t lane[7] = { 1, NX, NY, NW, NH, NMAX, NFULL };
+    for (int i = 0; i < 7; i++) { *p++ = (uint8_t)lane[i]; *p++ = (uint8_t)(lane[i] >> 8); }
+    uint8_t *lunder = p, *lpic = p + NW * NH, *lsolid = p + 2 * NW * NH;
+    for (int y = 0; y < NH; y++)
+        for (int x = 0; x < NW; x++) {
+            lunder[y * NW + x] = (uint8_t)(236 + (x + y) % 4);
+            lpic[y * NW + x] = (uint8_t)(240 + (x + 2 * y) % 10);
+            lsolid[y * NW + x] = x != 0;
+        }
+    #define LANE(x, y, s) ((y) >= (s) && lsolid[((y) - (s)) * NW + (x)] ? lpic[((y) - (s)) * NW + (x)] : lunder[(y) * NW + (x)])
+    p += 3 * NW * NH;
+    uint8_t *lucode = p, *lcode = p + 2 * NW * NH * S * S, *lalpha = p + 4 * NW * NH * S * S;
+    for (int y = 0; y < NH * S; y++)
+        for (int x = 0; x < NW * S; x++) {
+            lucode[2 * (y * NW * S + x)] = lunder[(y / S) * NW + x / S]; lucode[2 * (y * NW * S + x) + 1] = 0;
+            lcode[2 * (y * NW * S + x)] = lpic[(y / S) * NW + x / S]; lcode[2 * (y * NW * S + x) + 1] = 0;
+            lalpha[y * NW * S + x] = lsolid[(y / S) * NW + x / S] ? 255 : 0;
+        }
+    p += 5 * NW * NH * S * S;
+    for (int y = 0; y < NH; y++) for (int x = 0; x < NW; x++) base[(NY + y) * W + NX + x] = lit[(NY + y) * W + NX + x] = LANE(x, y, 0);
+    for (int y = 0; y < NH * S; y++)                                /* and so on the HD pages */
+        for (int x = 0; x < NW * S; x++)
+            code[0][2 * ((NY * S + y) * W * S + NX * S + x)] = code[1][2 * ((NY * S + y) * W * S + NX * S + x)] = LANE(x / S, y / S, 0);
+    /* the ball */
+    const uint16_t ball[3] = { 1, BW, BH };
+    for (int i = 0; i < 3; i++) { *p++ = (uint8_t)ball[i]; *p++ = (uint8_t)(ball[i] >> 8); }
+    uint8_t *bpic = p, *bcode = p + BW * BH, *balpha = p + BW * BH + 2 * BW * BH * S * S;
+    for (int y = 0; y < BH; y++)
+        for (int x = 0; x < BW; x++)
+            bpic[y * BW + x] = x < 1 || y < 1 || x > BW - 2 || y > BH - 2 || ((x == 1 || x == BW - 2) && (y == 1 || y == BH - 2))
+                               ? 0 : (uint8_t)(251 + (x * 3 + y) % 5);
+    for (int y = 0; y < BH * S; y++)
+        for (int x = 0; x < BW * S; x++) {
+            bcode[2 * (y * BW * S + x)] = bpic[(y / S) * BW + x / S]; bcode[2 * (y * BW * S + x) + 1] = 0;
+            balpha[y * BW * S + x] = bpic[(y / S) * BW + x / S] ? 255 : 0;
+        }
+    p += BW * BH + 3 * BW * BH * S * S;
+    #define BALL(bx, by) do { for (int y = 0; y < BH; y++) for (int x = 0; x < BW; x++) \
+                                  if (bpic[y * BW + x]) page[((by) + y) * W + (bx) + x] = bpic[y * BW + x]; } while (0)
+    assert(p == raw + sizeof raw);
+    for (int i = 0; i < 768; i++) pal[i] = RND();
+    size_t n = hd_file(file, raw, sizeof raw);
+    const char *why = NULL;
+    Hd *h = hd_open(file, n, &why);
+    assert(h && hd_page_w(h) == W && hd_page_h(h) == H && hd_scale(h) == S);
+
+    const uint32_t *px; int w, ht, rects[4 * 64];
+    #define COL(i) (0xFF000000u | (uint32_t)pal[(i) * 3] << 16 | (uint32_t)pal[(i) * 3 + 1] << 8 | pal[(i) * 3 + 2])
+    #define OWN() do { for (int y = 0; y < H * S; y++) for (int x = 0; x < W * S; x++) \
+                           assert(px[y * w + x] == COL(page[(y / S) * W + x / S])); } while (0)
+    memcpy(page, base, W * H);
+    hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+    assert(w == W * S && ht == H * S);
+    OWN();
+    assert(hd_rects(h, rects, 64) == -1);                           /* the first: all of it */
+    hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+    assert(hd_rects(h, rects, 64) == 0);                            /* nothing moved */
+    for (int round = 0; round < 40; round++) {                      /* lamps, a ball, anything: the game's own picture */
+        for (int i = 0; i < W * H; i++) {
+            const uint8_t r = RND();
+            page[i] = r < 100 ? base[i] : r < 180 ? lit[i] : r < 230 ? RND() : page[i];
+        }
+        if (round % 3)                                              /* the flipper on its way, most of it */
+            for (int y = 0; y < PH; y++) for (int x = 0; x < PW; x++)
+                if (RND() < 220) page[(PY + y) * W + PX + x] = pref[round % 2][y * PW + x];
+        if (round % 4) {                                            /* the plunger somewhere down its window, most of it */
+            const int s = RND() % (NMAX + 1);
+            for (int y = 0; y < NH; y++) for (int x = 0; x < NW; x++)
+                if (RND() < 230) page[(NY + y) * W + NX + x] = LANE(x, y, s);
+        }
+        if (round % 5) {                                            /* a ball or two, anywhere; sometimes a pixel of one covered */
+            for (int k = 0; k <= round % 2; k++) BALL(RND() % (W - BW), RND() % (H - BH));
+            if (round % 3 == 0) page[RND() % (W * H)] = 3;
+        }
+        if (round % 7 == 3) for (int i = 0; i < 768; i++) pal[i] = RND();       /* the table fades */
+        if (round % 4 == 1) { pal[3 * 253 + 1] ^= 0x20; pal[3 * 241] ^= 8; }    /* a colour of the ball's and of the plunger's */
+        hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+        OWN();
+    }
+    for (int k = 0; k < 12; k++) {                                  /* the ball rolls a pixel at a time, over the lamp and the flipper */
+        memcpy(page, k & 1 ? lit : base, W * H);
+        BALL(4 + 2 * k, 2 + k);
+        if (k == 7) pal[3 * 252 + 2] ^= 0x11;
+        hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+        OWN();
+    }
+    /* one pixel changes: its cell, and no more */
+    memcpy(page, base, W * H);
+    hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+    hd_rects(h, rects, 64);
+    page[20 * W + 33] = 250;
+    hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+    OWN();
+    assert(hd_rects(h, rects, 64) == 1 && rects[0] == 32 * S && rects[1] == 16 * S && rects[2] == 8 * S && rects[3] == 16 * S);
+    pal[3 * 250] ^= 0x80;                                           /* one entry changes: the cells that show it */
+    hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+    OWN();
+    assert(hd_rects(h, rects, 64) == 1 && rects[0] == 32 * S && rects[1] == 16 * S);
+    pal[3 * base[0] + 1] ^= 0x40;                                   /* one the page itself has */
+    hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+    OWN();
+    { const int nr = hd_rects(h, rects, 64); assert(nr == -1 || (nr >= 1 && rects[0] == 0 && rects[1] == 0)); }   /* over a third of so small a page: all of it */
+    for (int i = 0; i < 768; i++) pal[i] ^= 0x10;                   /* a fade: all of it */
+    hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+    OWN();
+    assert(hd_rects(h, rects, 64) == -1);
+    /* rows under the page (the whole table's scoreboard): as they are */
+    for (int i = 0; i < W * 3; i++) under[i] = 0xFF000000u | (uint32_t)i * 2654435761u >> 8;
+    hd_draw(h, page, pal, 0, under, 3, &px, &w, &ht);
+    assert(w == W * S && ht == (H + 3) * S);
+    OWN();
+    for (int y = 0; y < 3 * S; y++) for (int x = 0; x < W * S; x++) assert(px[(H * S + y) * w + x] == under[(y / S) * W + x / S]);
+    hd_rects(h, rects, 64);
+    under[W + 5] ^= 0xFF;
+    hd_draw(h, page, pal, 0, under, 3, &px, &w, &ht);
+    assert(px[((H + 1) * S + 2) * w + 5 * S + 1] == under[W + 5]);
+    assert(hd_rects(h, rects, 64) == 1 && rects[0] == 0 && rects[1] == 32 * S && rects[3] == (H + 3 - 32) * S);
+    /* vivid: the presenter's look, on the colours */
+    hd_draw(h, page, pal, 1, NULL, 0, &px, &w, &ht);
+    {
+        const uint8_t *c = pal + 3 * page[0];
+        const float f[3] = { c[0] / 255.f, c[1] / 255.f, c[2] / 255.f }, l = f[0] * 0.299f + f[1] * 0.587f + f[2] * 0.114f;
+        uint32_t want = 0xFF000000u;
+        for (int k = 0; k < 3; k++) {
+            const float v = ((l + (f[k] - l) * 1.3f) - 0.5f) * 1.08f + 0.5f;
+            want |= (uint32_t)(v < 0 ? 0 : v > 1 ? 255 : v * 255 + 0.5f) << (16 - 8 * k);
+        }
+        assert(px[0] == want);
+    }
+    hd_close(h);
+
+    /* mixes, and which page a pixel the same on both is taken from */
+    const int at = (LY + 2) * W + LX + 1;                           /* (x + y) % 3 == 0: the same byte lit and out */
+    assert(base[at] == lit[at]);
+    code[0][2 * ((LY + 2) * S * W * S + (LX + 1) * S)] = 0; code[0][2 * ((LY + 2) * S * W * S + (LX + 1) * S) + 1] = 1;   /* mix 256 */
+    code[1][2 * ((LY + 2) * S * W * S + (LX + 1) * S)] = 1; code[1][2 * ((LY + 2) * S * W * S + (LX + 1) * S) + 1] = 1;   /* mix 257 */
+    n = hd_file(file, raw, sizeof raw);
+    h = hd_open(file, n, &why);
+    assert(h);
+    memcpy(page, base, W * H);
+    hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+    #define MIXED(k) ((uint32_t)((pal[10 * 3 + (k)] * 5 + pal[20 * 3 + (k)] * 3 + 4) / 8))
+    assert(px[(LY + 2) * S * w + (LX + 1) * S] == (0xFF000000u | MIXED(0) << 16 | MIXED(1) << 8 | MIXED(2)));   /* the lamp out */
+    assert(px[(LY + 2) * S * w + (LX + 1) * S + 1] == COL(page[at]));
+    for (int y = LY; y < LY + LH; y++) memcpy(page + y * W + LX, lit + y * W + LX, LW);        /* the lamp lit */
+    hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+    assert(px[(LY + 2) * S * w + (LX + 1) * S] == COL(40));
+    page[at] = 222;                                                 /* the ball over it: the game's pixel */
+    hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+    assert(px[(LY + 2) * S * w + (LX + 1) * S] == COL(222));
+    hd_close(h);
+
+    /* a flipper's picture is shown when the page is most like it, only on its own pixels, and only where the page is as it */
+    code[0][2 * ((LY + 2) * S * W * S + (LX + 1) * S)] = base[at]; code[0][2 * ((LY + 2) * S * W * S + (LX + 1) * S) + 1] = 0;   /* the pages as they were */
+    code[1][2 * ((LY + 2) * S * W * S + (LX + 1) * S)] = lit[at]; code[1][2 * ((LY + 2) * S * W * S + (LX + 1) * S) + 1] = 0;
+    pcode[1][2 * ((2 * S) * PW * S + 3 * S)] = 0; pcode[1][2 * ((2 * S) * PW * S + 3 * S) + 1] = 1;   /* mix 256, at (3, 2) of its second */
+    pcode[1][0] = 0; pcode[1][1] = 1;                               /* and at its corner, which is not its own */
+    n = hd_file(file, raw, sizeof raw);
+    h = hd_open(file, n, &why);
+    assert(h);
+    memcpy(page, base, W * H);
+    hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+    OWN();                                                          /* at rest: the page */
+    for (int y = 0; y < PH; y++) memcpy(page + (PY + y) * W + PX, pref[1] + y * PW, PW);
+    hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+    assert(px[(PY + 2) * S * w + (PX + 3) * S] == (0xFF000000u | MIXED(0) << 16 | MIXED(1) << 8 | MIXED(2)));
+    assert(px[(PY + 2) * S * w + (PX + 3) * S + 1] == COL(page[(PY + 2) * W + PX + 3]));
+    assert(px[PY * S * w + PX * S] == COL(page[PY * W + PX]));       /* the corner: the game's pixel */
+    page[(PY + 2) * W + PX + 3] = 199;                              /* the ball over it */
+    hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+    assert(px[(PY + 2) * S * w + (PX + 3) * S] == COL(199));
+    for (int y = 0; y < PH; y++) memcpy(page + (PY + y) * W + PX, pref[0] + y * PW, PW);   /* its other picture */
+    hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+    OWN();
+    memcpy(page, base, W * H);                                      /* and down again */
+    hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+    OWN();
+    hd_close(h);
+    pcode[1][1] = 0;
+    pcode[1][2 * ((2 * S) * PW * S + 3 * S)] = pref[1][2 * PW + 3]; pcode[1][2 * ((2 * S) * PW * S + 3 * S) + 1] = 0;
+
+    /* the plunger is laid over its lane as far down as the page has it; a cabinet's plunger puts it where it is */
+    #define HDPX(x, y) px[(size_t)(y) * w + (x)]
+    #define LPX(x, y) HDPX(NX * S + (x), NY * S + (y))               /* an HD pixel of the plunger's window */
+    #define OVER(u, t, a) (0xFF000000u | ((((u) >> 16 & 255) * (255 - (a)) + ((t) >> 16 & 255) * (a) + 127) / 255) << 16 \
+                           | ((((u) >> 8 & 255) * (255 - (a)) + ((t) >> 8 & 255) * (a) + 127) / 255) << 8 \
+                           | ((((u) & 255) * (255 - (a)) + ((t) & 255) * (a) + 127) / 255))
+    const uint32_t mixed = 0xFF000000u | MIXED(0) << 16 | MIXED(1) << 8 | MIXED(2);
+    lucode[2 * (2 * NW * S + S + 1)] = 0; lucode[2 * (2 * NW * S + S + 1) + 1] = 1;     /* the lane: mix 256 at (1, 0) of the window, HD (5, 2) */
+    lcode[2 * (1 * NW * S + 2 * S)] = 1; lcode[2 * (1 * NW * S + 2 * S) + 1] = 1;       /* the plunger: mix 257 (all 40) at its (2, 0), HD (8, 1) */
+    lalpha[2 * NW * S + 3 * S] = 128;                               /* and half its own at HD (12, 2) */
+    n = hd_file(file, raw, sizeof raw);
+    h = hd_open(file, n, &why);
+    assert(h);
+    memcpy(page, base, W * H);
+    hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+    assert(LPX(2 * S, 1) == COL(40) && LPX(S + 1, 2) == COL(lpic[1]));              /* at rest: it covers the lane there */
+    assert(LPX(3 * S, 2) == OVER(COL(lunder[3]), COL(lpic[3]), 128));
+    for (int y = 0; y < NH; y++) for (int x = 0; x < NW; x++) page[(NY + y) * W + NX + x] = LANE(x, y, 3);
+    hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+    assert(LPX(S + 1, 2) == mixed && LPX(2 * S, 3 * S + 1) == COL(40));             /* three down: the lane shows, it is there */
+    assert(LPX(3 * S, 3 * S + 2) == OVER(COL(lunder[3 * NW + 3]), COL(lpic[3]), 128));
+    assert(LPX(2 * S, 1) == COL(lunder[2]));
+    page[(NY + 5) * W + NX + 2] = 199;                              /* something else drawn there: the game's pixel */
+    hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+    assert(LPX(2 * S, 5 * S) == COL(199) && LPX(2 * S, 3 * S + 1) == COL(40));
+    memcpy(page, base, W * H);                                      /* at rest on the page, the cabinet's pulled right back */
+    hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+    hd_rects(h, rects, 64);
+    hd_pull(h, 1000);
+    hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+    assert(LPX(2 * S, NFULL * S + 1) == COL(40) && LPX(S + 1, 2) == mixed && LPX(2 * S, 1) == COL(lunder[2]));   /* further than the game takes it */
+    assert(LPX(2 * S, NMAX * S + 1) == COL(lunder[NMAX * NW + 2]));
+    assert(hd_rects(h, rects, 64) == 1 && rects[0] == 0 && rects[1] == 16 * S && rects[2] == 16 * S && rects[3] == 16 * S);   /* its window, and no more */
+    hd_pull(h, 42);                                                 /* a twenty-fourth of the way: half a pixel, two HD pixels */
+    hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+    assert(LPX(2 * S, 3) == COL(40) && LPX(2 * S + 1, 1) == COL(lunder[2]) && LPX(2 * S + 1, 2) == COL(lpic[2]));
+    for (int y = 0; y < NH; y++) for (int x = 0; x < NW; x++) page[(NY + y) * W + NX + x] = LANE(x, y, 3);
+    hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);                /* the keyboard pulls it further, the cabinet's all but at rest: the page's */
+    assert(LPX(2 * S, 3 * S + 1) == COL(40) && LPX(S + 1, 2) == mixed);
+    hd_pull(h, 500);                                                /* the cabinet's pulled: there, whatever the page has */
+    hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+    assert(LPX(2 * S, 6 * S + 1) == COL(40) && LPX(2 * S, 3 * S + 1) == COL(lunder[3 * NW + 2]));
+    hd_pull(h, 125);
+    hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+    assert(LPX(2 * S, 6 + 1) == COL(40));                           /* an eighth back: a pixel and a half, above where the page has it */
+    hd_pull(h, 42);
+    memcpy(page, base, W * H);
+    hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+    BALL(NX - 3, NY - 2);                                           /* a ball over it there: the ball, on the plunger where the cabinet's is */
+    hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+    assert(LPX(2 * S, 3) == COL(bpic[2 * BW + 5]) && LPX(2 * S, 9 * S + 1) == COL(lpic[(9 - 1) * NW + 2]));
+    memcpy(page, base, W * H);
+    hd_pull(h, -1);                                                 /* no cabinet's plunger: as the page has it */
+    hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+    assert(LPX(2 * S, 1) == COL(40) && LPX(S + 1, 2) == COL(lpic[1]));
+    hd_close(h);
+    lucode[2 * (2 * NW * S + S + 1)] = lunder[1]; lucode[2 * (2 * NW * S + S + 1) + 1] = 0;
+    lcode[2 * (1 * NW * S + 2 * S)] = lpic[2]; lcode[2 * (1 * NW * S + 2 * S) + 1] = 0;
+    lalpha[2 * NW * S + 3 * S] = 255;
+
+    /* the ball is laid over what is under it, by how much of each HD pixel is its own; a pixel of it covered is left alone */
+    balpha[(4 * S + 1) * BW * S + 4 * S + 1] = 128;                 /* its middle (4, 4): half its own at one HD pixel, mix 257 */
+    bcode[2 * ((4 * S + 1) * BW * S + 4 * S + 1)] = 1; bcode[2 * ((4 * S + 1) * BW * S + 4 * S + 1) + 1] = 1;
+    balpha[(4 * S) * BW * S + 3] = 64;                              /* and a quarter of an HD pixel beside it, at (0, 4) */
+    bcode[2 * ((4 * S) * BW * S + 3)] = 1; bcode[2 * ((4 * S) * BW * S + 3) + 1] = 1;
+    n = hd_file(file, raw, sizeof raw);
+    h = hd_open(file, n, &why);
+    assert(h);
+    for (int bx = 28; bx < 31; bx++) {                              /* and a pixel on, and another */
+        memcpy(page, base, W * H);
+        BALL(bx, 2);
+        if (bx == 30) pal[3 * 40] ^= 0x44;                          /* a colour of its own changes */
+        hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+        assert(HDPX((bx + 4) * S + 1, (2 + 4) * S + 1) == OVER(COL(base[(2 + 4) * W + bx + 4]), COL(40), 128));
+        assert(HDPX((bx + 4) * S, (2 + 4) * S + 1) == COL(bpic[4 * BW + 4]));
+        assert(HDPX(bx * S + 3, (2 + 4) * S) == OVER(COL(base[(2 + 4) * W + bx]), COL(40), 64));
+        assert(HDPX(bx * S + 2, (2 + 4) * S) == COL(base[(2 + 4) * W + bx]));
+        if (bx > 28) assert(HDPX((bx - 1) * S + 3, (2 + 4) * S) == COL(base[(2 + 4) * W + bx - 1]));   /* where it was: the page again */
+    }
+    page[(2 + 4) * W + 30 + 4] = 199;                               /* something drawn over its middle */
+    hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+    assert(HDPX((30 + 4) * S + 1, (2 + 4) * S + 1) == COL(199));
+    assert(HDPX(30 * S + 3, (2 + 4) * S) == OVER(COL(base[(2 + 4) * W + 30]), COL(40), 64));   /* the rest of it is still the ball */
+    memcpy(page, base, W * H);
+    for (int y = 0; y < BH / 2; y++) for (int x = 0; x < BW; x++)   /* a third of it there: not a ball */
+        if (bpic[y * BW + x]) page[(2 + y) * W + 30 + x] = bpic[y * BW + x];
+    hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+    OWN();
+    hd_close(h);
+    #undef HDPX
+    #undef LPX
+    #undef OVER
+    #undef LANE
+    #undef BALL
+
+    /* a file that is not one */
+    assert(!hd_open(file, 8, &why) && why);
+    file[4] = 3;                                                    /* an earlier version: a cabinet's plunger went no further than the game's */
+    assert(!hd_open(file, n, &why) && strstr(why, "version"));
+    file[4] = 4;
+    lunder[-2] = NH + 1;                                            /* a plunger pulled further than its window */
+    n = hd_file(file, raw, sizeof raw);
+    assert(!hd_open(file, n, &why) && strstr(why, "damaged"));
+    lunder[-2] = NMAX - 1;                                          /* a cabinet's not as far as the game's */
+    n = hd_file(file, raw, sizeof raw);
+    assert(!hd_open(file, n, &why) && strstr(why, "damaged"));
+    lunder[-2] = NFULL;
+    bpic[-4] = 99;                                                  /* a ball wider than any */
+    n = hd_file(file, raw, sizeof raw);
+    assert(!hd_open(file, n, &why) && strstr(why, "damaged"));
+    bpic[-4] = BW;
+    raw[12 + 2 * W * H + 4] = 200;                                  /* a lamp wider than the page */
+    n = hd_file(file, raw, sizeof raw);
+    assert(!hd_open(file, n, &why) && strstr(why, "damaged"));
+    raw[12 + 2 * W * H + 4] = LW;
+    code[0][1] = 0xFF;                                              /* a mix there is not */
+    n = hd_file(file, raw, sizeof raw);
+    assert(!hd_open(file, n, &why) && strstr(why, "damaged"));
+    assert(!hd_open(file, n - 40, &why));                           /* cut short */
+    #undef RND
+    #undef COL
+    #undef OWN
+    #undef MIXED
+}
+
 /* vpx_import.c: VPinball's settings in each format it has written */
 static void vpx_file(const char *p, const char *text)
 {
@@ -1820,6 +2202,7 @@ int main(void)
     test_ini();
     test_keys();
     test_hud();
+    test_hd();
     test_vpx_import();
 #ifndef _WIN32
     test_dof_pipe();

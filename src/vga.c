@@ -477,5 +477,26 @@ int vga_compose_score(uint32_t *out, int *w, int *h)
     return 1;
 }
 
+/* The front page as the game's own bytes, one a pixel, and the DAC as it is
+ * (256 x r, g, b as the screen has them): what tools/hd_tables.py builds an
+ * HD page from, and what src/hd.c tells the live picture by. The page is
+ * --cabinet's (vga_compose_playfield), or with `whole` the whole table's
+ * (vga_compose_table). 0 when that view would not be a table's. */
+int vga_page_bytes(uint8_t *out, int *w, int *h, uint8_t *pal, int whole)
+{
+    if (!table_screen() || !table_dmd) return 0;
+    Pages p = table_pages();
+    if (whole && (!display_rows() || p.start < p.base0)) return 0;
+    const unsigned base = p.start >= (whole ? p.base1 : (p.base0 + p.base1) / 2) ? p.base1 : p.base0;
+    *w = 320; *h = p.rows;
+    for (int y = 0; y < p.rows; y++)
+        for (int x = 0; x < 320; x++)
+            out[y * 320 + x] = vram[(((base + y * p.row + (x >> 2)) & 0xFFFF) << 2) | (x & 3)] & dac_mask;
+    if (pal)
+        for (int i = 0; i < 256; i++)
+            for (int k = 0; k < 3; k++) pal[i * 3 + k] = (uint8_t)(dac[i][k] * 255 / 63);
+    return 1;
+}
+
 void vga_start(void) { t0_us = emu_us(); }
 

@@ -890,7 +890,10 @@ so a board without some of them has gaps that read 0.
 
 - **It follows** while a ball rests in the lane. The drawn plunger moves a
   pixel a frame, as the keyboard moves it, so it can trail your hand by up
-  to a third of a second.
+  to a third of a second. With `--hd` the plunger on screen is drawn where
+  yours is instead, at once and with a ball waiting or not, and a full pull
+  takes it all the way down its window
+  ([remaster.md](remaster.md#hd-tables)); the launch is the same.
 - **Let it go** and the ball launches at the strength you pulled to, rounded
   to one the keyboard can produce, however far the drawing had got. Letting
   go is a fall from nine tenths of the pull to rest within 90 ms, judged on

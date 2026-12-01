@@ -5,7 +5,7 @@ py tools/conformance.py            # needs your game data in original/ and a bui
 py tools/conformance.py --update   # record the current count as the new baseline
 ```
 
-Current figure (2026-11-28, Linux): **175/175.** The whole run takes about 33 seconds:
+Current figure (2026-12-01, Linux): **185/185.** The whole run takes under two minutes:
 headless time is deterministic and runs far faster than real time
 ([architecture](architecture.md#time)). Frames, audio and logs of the last run
 stay in `work/conformance/` to explain any FAIL.
@@ -14,9 +14,10 @@ It runs `build\Release\epicpinball.exe` on Windows and `build-linux/epicpinball`
 on Linux (`python3 tools/conformance.py`), or whatever `EPIC_EXE` names. The
 two builds' frames matched bit for bit when last compared (2026-10-22): the
 lifted C and the machine are the same code under either compiler. The 11 cabinet checks and the 8 backbox
-checks are Linux only; Windows prints them as skipped and does not count them against the baseline. The
+checks are Linux only; Windows prints them as skipped and does not count them against the baseline. The 6
+HD checks need numpy and Pillow for `tools/hd_tables.py` and are skipped the same way without them. The
 feedback checks are written for both but have only been run on Linux, so the
-baseline of 175 is unproven on Windows. They need `work/feedback`, which the
+baseline of 185 is unproven on Windows. They need `work/feedback`, which the
 harness makes first (`tools/feedback_map.py`).
 
 ## What it checks, and why that is the ground truth
@@ -59,6 +60,14 @@ GAME, then SPACE to start, the plunger every few seconds, and both flippers.
 | backbox: tables 1 and 9 differ | both tables showed the same picture |
 | backbox: a picture of your own takes the art's place | `saves/backbox/table1.bmp` (32×18, red and blue halves) is not what is shown |
 | backbox: lanes lit flashes it; back as it was within a second; a tilt darkens it | at table 1's lanes lit (40.16 s) it is not over 1.5× as bright, a second later not back within 2%, after its tilt not under half |
+| hd: table 1, 9, --cabinet's playfield; table 9, the whole table: with pages of its own pixels, the game's own picture four times the size | `tools/hd_tables.py --scaler nearest` built the table's HD page into the run's save folder, and a `--hd` shot is not the same run's shot without it, each pixel four times, byte for byte, in any of 61 frames of a game, 24 of them through a pull of the plunger and 24 through one press of a flipper: `src/hd.c` showed an HD pixel where the page was not as it was made from, or went through the palette wrongly |
+| hd: table 1 dimmed between balls was among those frames | the scripted game never dimmed, so the palette's part went untested |
+| hd: table 9's flipper at rest, on its way and up was among those frames | the frames through the press show fewer than four different pictures of the table's foot, so the flipper's pictures went untested |
+| hd: table 9's plunger at rest, on its way back and pulled was among those frames | the frames through the pull show fewer than four different pictures of the plunger's window, so the plunger went untested |
+| hd: a cabinet's plunger at rest changes no pixel of it | with a scripted sensor at rest (`--plunger-trace`), a shot with or without `--hd` is not the one without the sensor |
+| hd: a cabinet's plunger pulled with the ball in play: the game's picture is as it was, the HD plunger is pulled back, and nothing else differs | the game's own shot changed (it should not move its plunger: no ball waits); or the `--hd` shot is the game's in the plunger's window (the HD plunger did not follow the sensor), or differs from it anywhere else |
+| hd: pulled with a ball waiting: the HD plunger is there before the game's, and nothing else differs | 60 ms into the pull the `--hd` shot is the game's in the plunger's window, or differs outside it; or the game's own plunger never moved, so no ball was waiting and this tested nothing |
+| hd: a damaged HD page is refused, and the game shows its own picture | a file that is not an HD page was shown, or stopped the game |
 | determinism: two runs, identical frames | the same script twice gave different frames — time leaked into the run |
 
 ## Without the game

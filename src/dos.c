@@ -19,6 +19,7 @@
 #include "autostart.h"
 #include "guard.h"
 #include "backbox.h"
+#include "hd.h"
 #include <setjmp.h>
 #include <stdarg.h>
 #include <time.h>
@@ -656,6 +657,7 @@ static void dos_exec(CPU *c)
         dmd_table_begin(images_at((uint16_t)(psp + 0x10)), (uint16_t)(psp + 0x10));
         ssf_table_begin();
         backbox_table(images_at((uint16_t)(psp + 0x10)));
+        hd_table(images_at((uint16_t)(psp + 0x10)));
         if (fn) fn(c);
         else images_miss("exec", c->cs, c->ip);
         fprintf(stderr, "[dos] %s returned without exiting\n", name);
@@ -665,6 +667,7 @@ static void dos_exec(CPU *c)
     if (g_auto_on) autostart_exec_done();           /* --table: quit or game over, the watcher can tell */
     ssf_table_end();
     backbox_table(NULL);
+    hd_table(NULL);
     watch_table_end();                 /* every way out of a table comes here */
     guard_table_end();
     dmd_table_end();

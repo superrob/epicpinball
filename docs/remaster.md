@@ -217,6 +217,184 @@ only.
   (`[present] slow`). Two windows are drawn on the game's thread, and the
   retrace it waits for lasts 1.4 ms.
 
+## HD tables
+
+```sh
+work/hd/venv/bin/python tools/hd_tables.py     # once: work/hd/table1.hd .. table13.hd (but Enigma's)
+./epicpinball.sh --cabinet --hd                # or: --whole-table --hd
+```
+
+`--hd` (or `hd=1` under `[modes]`) shows a table's page at four times its
+size, 1280 pixels across, in `--cabinet`'s playfield and in the whole table
+(F7). It is off unless asked for, and it needs the HD pages built first, on
+your machine, from your copy of the game: they are made from the game, so
+none is in the repository. A table without one shows the game's own picture,
+and a line says so.
+
+**Nothing is upscaled while the game runs.** `tools/hd_tables.py` does it
+once, and `src/hd.c` only shows the result. The tool takes, all from the
+game itself:
+
+- the table's page as the game draws it at the table's start, before a ball
+  is served, as its bytes (`--shot-pages` writes them: an 8-bit picture with
+  the palette as it is);
+- every lamp's lit and unlit picture, from the table's sprite table (the one
+  `tools/feedback_map.py` finds for the lamp events), which makes two pages:
+  every lamp out, every lamp lit;
+- the palette of play: each entry as most of eight frames of a game have
+  it, so not a lamp's flash nor a fade;
+- each flipper on its way: a game is started and each flipper key held, the
+  ball still in its lane, and the page taken every 7 ms. A flipper has
+  three pictures besides the one at rest, two on its way and one up (some
+  another on its way down); tables 4 and 12 have a third flipper, higher up;
+- the plunger: Space is held for three seconds with a ball waiting, and the
+  page taken every 10 ms. On every table it is one picture (a coil spring
+  in a window, a rod on tables 5 and 6) that the game moves down a pixel at
+  a time, 12 to 25 pixels, over the lane. The tool keeps it as that: the
+  picture, which of its pixels are its own, and the lane with it pulled
+  right back. Every page taken is checked to be that picture moved, to the
+  byte, and a table whose plunger were not would keep the game's own;
+- the ball: its picture as the table's program has it, 15 by 14 pixels
+  (found by looking for each round picture of that size in the program on
+  a page with a ball in the lane). Tables 7 and 9 start with a ball already
+  in the lane, so their page is taken with it gone.
+
+Each of the two pages goes through the scaler whole, so a lit lamp is
+upscaled where it sits and meets what is round it without a seam. A
+flipper's pictures go through it with the page 32 pixels round them. The
+plunger and the ball move over the page, so each goes through it twice, on
+black and on white: what differs between the two says how much of each HD
+pixel is the plunger's or the ball's own, and the game lays it over the HD
+page by that much, so its edge is smooth on whatever is under it.
+
+| `--scaler` | |
+|---|---|
+| `realesrgan` (the default) | Real-ESRGAN's anime model (`RealESRGAN_x4plus_anime_6B`, Xintao Wang, BSD 3-Clause). It redraws: figures, rails and large lettering come out as clean line art. It also repaints: a dithered texture (table 8's marble, the lion's fur) becomes smooth paint, and lettering a few pixels high is misread ("16X" as "I6X"). |
+| `xbr` | ffmpeg's xBR: edges smoothed and nothing more. Needs only ffmpeg. |
+| `nearest` | each pixel four times, the game's own picture: for the tests below. |
+
+Lettering the model misreads takes xBR's picture instead, in rectangles
+listed per table at the top of the tool (`GENTLE`); so far only table 9's
+are listed, and the other tables' small lettering is as the model left it.
+So do seven tables' plungers (`GENTLE_PLUNGER`: tables 1 to 4, 9, 10 and
+13), in play and as the table's own page has them before a game: a coil
+spring six pixels wide comes out of the model as white hooks on black, its
+grey gone. The rods of tables 5 and 6 and the springs of 7, 11
+and 12 are the model's.
+
+Real-ESRGAN needs a Python with torch and spandrel, and the model file
+(about 250 MB to download, 1.1 GB installed; the top of the tool has the
+three commands). It runs on the CPU, some three seconds a page, a quarter of
+a minute a table with the rest. The model is checked by its SHA-256 and
+loaded as weights only: nothing in the file is run.
+
+**A mix of palette entries, not a colour.** The game changes its palette in
+play: every table fades in, table 1 dims between balls, lamps flash by one
+entry. An HD page of colours would stay lit through all of it. So each HD
+pixel is kept as two of the palette entries round the pixel it came from
+(its own and its eight neighbours') and a weight in eighths, the nearest
+those can come to the scaler's colour. The game shows it through the palette
+as it is, and it fades and flashes with the table. It also keeps the scaler
+to the table's own colours: the model's brightened wires and new outlines
+are pulled back to what the artist had there.
+
+**The rule that keeps the picture the game's.** An HD pixel is shown only
+where the page's byte in video memory is the byte it was made from. A pixel
+as the lamps-out page has it shows that page's HD; one as the lit page has
+it, the lit page's; a flipper's pixels, when it is off its rest, the HD of
+whichever of its pictures the page is most like; anything else shows as the
+game drew it, each pixel four times.
+
+The plunger and the ball keep to it too. The page says how far down the
+plunger is (the place its picture fits most of the window), and its HD
+picture is laid over the HD lane that far down, on the pixels of the window
+the page has as that. The ball is looked for on the page: its picture,
+wherever a quarter of it or more is there and is not the table's own. Its
+HD picture is laid over what is under it there; a pixel of it that
+something is drawn over (a ramp it rolls under) is left to that.
+
+So these stay the game's own pixels on an HD table, and look it:
+
+- what a table writes on its own playfield (table 1's NO BONUS, the line
+  along the bottom of table 7);
+- parts a table moves or draws again in play: a disc and a ring at the top
+  of table 4, thin lines by the flippers on tables 2 and 5, four small
+  pieces near the top of table 6;
+- a ball less than a quarter of which shows.
+
+Over a scripted 30-second game on each table that was 0.2% to 1.5% of the
+picture in a frame, 2.5% at most (table 4), counted before the flippers,
+the plunger and the ball were added, so with all three among it. The ball
+itself, followed through 200 frames of play on tables 1, 4 and 9: 97%, 99%
+and 100% of its pixels on the page were shown in HD.
+
+**A cabinet's plunger moves the HD one.** The game draws its plunger pulled
+only while a ball waits in the lane, and moves it a pixel a frame, so it
+trails a hand by up to a third of a second
+([cabinet-feedback.md](cabinet-feedback.md#the-plunger)). With `--hd` and a
+plunger sensor set up, the HD plunger is drawn where the sensor is instead,
+every frame, to a quarter of the game's pixel: with a ball waiting or
+without, before the game's own has got there, and through its bounce when
+it is let go.
+
+It also goes all the way down. The game's own full pull stops part way on
+most tables, with 8 to 33 rows of the plunger still showing; only tables 9,
+11 and 12 take it nearly out of its window (1 to 3 rows left). A cabinet's
+plunger pulled right back takes the HD one down until three rows show, on
+every table: 27 to 42 pixels where the game goes 12 to 25. So the sensor's
+whole range is the plunger's whole travel on screen. Only what is drawn
+changes: the launch is as strong as the same pull gave before (`plunger.c`
+is untouched). The game never shows the lane that far down, so the tool
+makes it from the lane the game does show, moved down whole (each pixel
+the plunger covers at the game's full pull is the lane's as many rows above
+it), and checks that the game's own pulls still come out to the byte.
+
+This is the one place `--hd` shows something the game did not
+draw, only in the plunger's window, and only while the sensor is off its
+rest (2% or more). Up to 10%, where the game takes the sensor to be at
+rest, a pull of the keyboard's that is further back shows instead. The game
+itself is told nothing more than before: the launch is as without `--hd`. Without `--hd`, and with the keyboard, the
+plunger is where the game draws it.
+
+**Enigma (table 8) is left out.** Its marble moves by changing the palette:
+64 entries, 86% of the page, some 17 times a second. An HD page follows
+that, but each change redraws and uploads all of it, 3 to 20 ms a time
+(measured), and the model turns the marble's grain into smooth paint
+besides. The tool does not build it, and the game shows its own picture
+there (`--animated 8` builds it all the same). Tables 5 and 6 move a few
+entries on 3% of their pages, which costs nothing that shows.
+
+Only what changed is redrawn and sent to the GPU: the pixels whose bytes
+changed, and on a palette change the parts of the page that use the entries
+that changed. Measured in a window here (the whole table in a 960x720
+window, an RTX 4090, `--autoplay`; not yet a cabinet's fullscreen
+playfield), frames took no longer with `--hd` than without. Table 1: after
+the first frame (over 100 ms either way), 59 frames over a millisecond in
+40 seconds and none over two, against 102 in 45 seconds without. Table 6:
+31 against 30 in 30 seconds. A fade of the whole palette redraws all of
+it, about 4 ms a frame while it lasts. Those were counted before the
+plunger and the ball were added. Finding them on the page takes about a
+tenth of a millisecond a frame more (0.26 to 0.37 ms for a frame's drawing,
+table 1, timed alone); with them, 40 seconds of table 1 in that window had
+19 frames over a millisecond and none over 1.3 after the first.
+
+What `--hd` leaves alone:
+
+- the scrolling view (the game's 320x240): the game's own picture;
+- the menus, the scoreboard and the DMD;
+- `--record`, always the game's own picture, and `--classic`;
+- a frame the nudge indicator is drawn on, which is the game's own.
+
+Vivid colours and the blur beside the picture are as without it; the CRT
+look keeps the game's rows, not four times as many.
+
+For a cabinet where the tool was not run, copy `work/hd/*.hd` into its save
+folder's `hd/`: a page there is taken first. Each is two to three megabytes.
+
+On Windows it builds and shows the same picture headless (under Wine); the
+Direct3D presenter's part (the changed parts uploaded, the CRT rows) has not
+been run yet, there or on a cabinet.
+
 ## The presenter
 
 ![The scrolling view, sharp-bilinear, with the blur beside it](screenshots/presenter.png)
@@ -285,6 +463,8 @@ dmd = 0               ; --dmd
 dmd_device = 1        ; --dmd-device
 ssf = 1               ; --ssf
 dof = 1               ; --dof
+backbox = 0           ; --backbox
+hd = 0                ; --hd: HD tables, where tools/hd_tables.py has built them
 ```
 
 `--no-cabinet`, `--no-dmd`, `--no-dmd-device`, `--no-ssf` and `--no-dof` leave
@@ -343,6 +523,19 @@ All of the above, with SDL2 doing what Win32 and Direct3D do on Windows
 With `--cabinet` each shot is the playfield, upright, and beside it
 `NAME-score.bmp`, the scoreboard; `--present` turns the playfield by
 `--rotate` as the window would. `--record` is always the game's own picture.
+
+With `--hd` a shot is the HD picture, and `--shot-pages` writes beside each
+shot `NAME-page.bmp`, the table's page as its bytes. The harness builds
+tables 1 and 9's HD pages with `--scaler nearest` and checks that `--hd`
+then shows the game's own picture four times the size, byte for byte, in the
+cabinet's playfield and the whole table, through table 1's dimming, a pull
+of the plunger and a flipper's press frame by frame. Three more checks
+script a cabinet's plunger (`--plunger-trace`): at rest it changes no
+pixel; pulled, the picture differs from the game's in the plunger's window
+and nowhere else, with the ball in play (the game's own picture is as it
+was) and with a ball waiting (the HD plunger is there before the game's).
+The self-test does the same on a page it makes up, with mixes, a lamp, a
+flipper, a plunger and balls, and checks what is reported as changed.
 
 `--present WxH` sends every `--shot-at` frame through the presenter,
 offscreen, at that size (on Linux with SDL's software renderer), so all of the above runs headless — over RDP and in

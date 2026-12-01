@@ -59,6 +59,8 @@ typedef struct {
     int autoplay;             /* --autoplay, testing: flips, launches and starts games itself */
     int backbox;              /* --backbox: with --cabinet, a backbox screen: the table's art, flashing */
     const char *backbox_display;   /* --backbox-display N: its display */
+    int hd;                   /* --hd: a table's page at four times its size, from work/hd/ (tools/hd_tables.py) */
+    int shot_pages;           /* --shot-pages: with each --shot-at, NAME-page.bmp, the table's page as its own bytes */
 } Options;
 extern Options g_opt;
 
@@ -125,6 +127,7 @@ int  vga_compose_table(uint32_t *out, int *w, int *h);   /* the whole table, or 
 int  vga_table_up(void);              /* a table is on screen (Mode X 240), not a menu */
 int  vga_compose_playfield(uint32_t *out, int *w, int *h);   /* --cabinet's playfield: 1 if it is a table */
 int  vga_compose_score(uint32_t *out, int *w, int *h);   /* --cabinet's scoreboard, or 0 */
+int  vga_page_bytes(uint8_t *out, int *w, int *h, uint8_t *pal, int whole);   /* the front page's own bytes and the DAC, or 0 */
 int  vga_bar_row(void);               /* the last vga_compose(_table)'s row of video address 0 (the bar), or -1 */
 #define FRAME_PIXELS (640 * 480)      /* what any of them may write */
 extern int g_tick_hold, g_recomp_tick_budget;
