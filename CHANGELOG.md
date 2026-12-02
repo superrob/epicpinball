@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **A quiet launch for nudging** (`launch_quiet` in `controller.ini`'s
+  `[nudge]`, 750 ms; the settings tool's *Quiet after a launch*): while a
+  ball waits in the shooter lane, and that long after it leaves it, the
+  accelerometer pushes nothing and fills no tilt meter. A real plunger let
+  go thumps the cabinet hard enough to read as a shove, and to tilt. A
+  self-test.
 - **The display's frame rate** (`--fps`, `--fps-rate N`; `fps` in `[modes]`;
   with `--hd`; optional): the host shows as many pictures a second as the
   display does, and in each the HD ball is where the ball is at that moment.
@@ -25,7 +31,8 @@ All notable changes to this project are documented here. The format follows
   of the game's is the playfield's alone (the scoreboard, the DMD, the
   backbox and the pad stay at 70), and these take at most a fifth of the
   game's time. The settings tool has the mode. Eight conformance checks and
-  a self-test. Not yet: judged by eye, on a cabinet, on Windows itself.
+  a self-test. Looked at on a 240 Hz desktop screen and on a real cabinet's
+  180 Hz playfield (Linux); not yet on Windows itself.
 - **HD tables** (`--hd`; `hd` in `[modes]`; optional): a table's page at
   four times its size, 1280 pixels across, in `--cabinet`'s playfield and in
   the whole table. `tools/hd_tables.py` builds `work/hd/table1.hd` ..
@@ -348,6 +355,19 @@ All notable changes to this project are documented here. The format follows
   and the settings tool's keys stay (it was written anew each time).
 
 ### Fixed
+- Choosing the playfield's display in the settings tool could put the
+  playfield on the other display, on Linux: the tool listed the displays as
+  SDL's Wayland driver numbers them, the game in a cabinet as its X11 driver
+  does, and the two orders differ (and Wayland's can change between boots).
+  Both now number them by where they are, left to right, then top to bottom
+  (`src/displays.h`). A saved number may now name another display: the
+  game lists them at start, as before.
+- `--hd` showed nothing on a cabinet with an accelerometer: the nudge
+  indicator was drawn on the game's own frame, and that frame was shown in
+  place of the HD picture (and `--fps` went with it). The indicator is now
+  drawn over the HD picture, whose pixels under it are drawn again from the
+  page the next time (`hd_over`); a self-test checks both ways, with `--fps`
+  and without.
 - Closing the window during a table (with `--table`, every time) froze the
   game: only the table was ended, so PINBALL took over again with the table's
   keyboard and timer handlers still installed, pointing into memory the table no

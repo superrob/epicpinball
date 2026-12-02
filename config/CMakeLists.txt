@@ -15,7 +15,7 @@ FetchContent_MakeAvailable(imgui)
 
 add_executable(epicpinball-config
     main.cpp sim.c vpx_import.c
-    ../src/ini.c ../src/keys.c ../src/nudge.c ../src/controller_ini.c
+    ../src/ini.c ../src/keys.c ../src/nudge.c ../src/plunger.c ../src/controller_ini.c
     ${imgui_SOURCE_DIR}/imgui.cpp ${imgui_SOURCE_DIR}/imgui_draw.cpp ${imgui_SOURCE_DIR}/imgui_tables.cpp
     ${imgui_SOURCE_DIR}/imgui_widgets.cpp)
 target_include_directories(epicpinball-config PRIVATE . ../src "${PCRECOMP_HOME}/runtime"

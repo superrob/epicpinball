@@ -312,6 +312,8 @@ static void nudge_load(void)
     st.invert_x = atoi(ini_get(ini, "nudge", "invert_x", "0", v, sizeof v)) != 0;
     st.invert_y = atoi(ini_get(ini, "nudge", "invert_y", "0", v, sizeof v)) != 0;
     st.is_velocity = atoi(ini_get(ini, "nudge", "is_velocity", "0", v, sizeof v)) != 0;
+    st.launch_quiet = atoi(ini_get(ini, "nudge", "launch_quiet", "750", v, sizeof v));
+    if (st.launch_quiet < 0 || st.launch_quiet > 5000) st.launch_quiet = NUDGE_LAUNCH_QUIET;
     ndg.indicator = atoi(ini_get(ini, "nudge", "indicator", "1", v, sizeof v)) != 0;
     ndg.indicator_range = atoi(ini_get(ini, "nudge", "indicator_range", "8000", v, sizeof v));
     if (ndg.indicator_range < 100 || ndg.indicator_range > 32767) ndg.indicator_range = 8000;

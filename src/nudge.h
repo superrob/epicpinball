@@ -23,7 +23,11 @@ typedef struct {
     double tilt;                      /* how fast shoves fill the tilt meter; 0 never */
     int invert_x, invert_y;
     int is_velocity;                  /* 1: the board reports the cabinet's velocity, not its acceleration */
+    int launch_quiet;                 /* ms: no shove while a ball waits in the shooter lane, nor this long after it
+                                       * left it (a plunger thumps the cabinet); 0: off */
 } NudgeSettings;
+
+#define NUDGE_LAUNCH_QUIET 750        /* launch_quiet's default */
 
 void nudge_settings(const NudgeSettings *s);
 const NudgeSettings *nudge_get_settings(void);

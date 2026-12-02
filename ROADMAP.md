@@ -22,16 +22,13 @@
   out (hand-written asm, `.TFP` pictures): not lifted, so they are skipped.
 - **Gamepad**: `controller.ini`, GOG's mapping by default, untested on hardware.
   Rumble on the flippers and bumpers would be the remaster's next touch.
-- **The backbox on a real cabinet** (`--backbox`): seen headless on every
-  table and in an offscreen window, not yet on a cabinet's second screen
-  over the scoreboard. Backglasses drawn from tables 2-13 the way
-  `tools/backbox_art.py` draws table 1's (each table's own figure and
-  lettering); until then they show the cut, and table 8's is little more
-  than its marble.
+- **The backbox** (`--backbox`): works on a real cabinet's second screen
+  (Linux, KDE on Wayland, table 1, with a ZeDMD, so no scoreboard window);
+  not yet with the scoreboard's window over it, nor on Windows' cabinet.
 - **The display's frame rate** (`--fps`), from here:
-  - looked at on a cabinet and on Windows' Direct3D presenter (it looks
-    right on a 240 Hz desktop screen); whether the ball one step behind the
-    flippers is felt;
+  - looked at on Windows' Direct3D presenter (it looks right on a 240 Hz
+    desktop screen and on a real cabinet's 180 Hz playfield, Linux);
+    whether the ball one step behind the flippers is felt;
   - the flippers, which stay at the game's three pictures each, 70 times a
     second;
   - the pictures locked to the display's retrace, which needs the game off
@@ -48,8 +45,9 @@
     the palette and is left out today, would then cost nothing, as would
     every pixel that falls back;
   - the scrolling view, which still shows the game's own picture;
-  - on a real cabinet, and the Direct3D presenter's part on Windows (it
-    compiles; headless it is the same picture);
+  - tables 2-13 on a real cabinet (table 1 works there, Linux), and the
+    Direct3D presenter's part on Windows (it compiles; headless it is the
+    same picture);
   - a setup step that builds the pages, for those who want them.
 - **Cabinet mode on more cabinets**: it works on one real cabinet under KDE,
   on table 1, with the scoreboard placed on the second display, and is tested

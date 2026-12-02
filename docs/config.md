@@ -56,8 +56,10 @@ and pulled is pointed out: the game turns such a plunger off.
 
 **Nudging.** The board, the axes across and along the cabinet, inverting,
 **Velocity input** (`is_velocity`, for boards set to report velocity), the
-dead zone, strength and tilt (0 to 10), and the playfield indicator and its
-range (the reading that takes the dot to the ring). *Calibrate* goes
+dead zone, strength and tilt (0 to 10), the playfield indicator and its
+range (the reading that takes the dot to the ring), and *Quiet after a
+launch* (`launch_quiet`, ms: no shove while a ball waits in the shooter lane
+nor that long after it leaves it, for a plunger that thumps the cabinet). *Calibrate* goes
 through four steps:
 
 1. *Keep the cabinet still* (3 s): the noise on the axes gives the dead zone,

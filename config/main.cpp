@@ -19,6 +19,7 @@ extern "C" {
 #include "ini.h"
 #include "keys.h"
 #include "vpx_import.h"
+#include "displays.h"
 extern const char k_controller_default[];
 }
 #include "sim.h"
@@ -290,15 +291,23 @@ static std::vector<Disp> displays()
     return ds;
 }
 #else
+/* host.c's numbering: by place, left to right, then top to bottom
+ * (displays.h), whichever video driver lists them */
 static std::vector<Disp> displays()
 {
-    std::vector<Disp> ds;
-    for (int i = 0; i < SDL_GetNumVideoDisplays(); i++) {
+    std::vector<Disp> found;
+    for (int i = 0; i < SDL_GetNumVideoDisplays() && i < 16; i++) {
         SDL_Rect r = { 0 };
         SDL_GetDisplayBounds(i, &r);
         const char *n = SDL_GetDisplayName(i);
-        ds.push_back({ n ? n : "?", r.x, r.y, r.w, r.h });
+        found.push_back({ n ? n : "?", r.x, r.y, r.w, r.h });
     }
+    int x[16], y[16], order[16];
+    const int n = (int)found.size();
+    for (int i = 0; i < n; i++) { x[i] = found[i].x; y[i] = found[i].y; }
+    display_order(x, y, n, order);
+    std::vector<Disp> ds;
+    for (int k = 0; k < n; k++) ds.push_back(found[order[k]]);
     return ds;
 }
 #endif
@@ -326,7 +335,7 @@ struct Settings {
     std::string pdev;
     int paxis = -1, pspeed = -1, rest = 0, pulled = 32767;
     std::string ndev;
-    int nx = -1, ny = -1, dead = 1500, ix = 0, iy = 0, vel = 0, indicator = 1, range = 8000;
+    int nx = -1, ny = -1, dead = 1500, ix = 0, iy = 0, vel = 0, indicator = 1, range = 8000, launch_quiet = 750;
     float strength = 1, tilt = 1;
     int z_enabled = 1, z_bright = 6;
     std::string z_dev;
@@ -396,6 +405,7 @@ static std::vector<Entry> entries(const Settings &s)
     E(g_ctl, "nudge", "is_velocity", s.vel ? "1" : "0");
     E(g_ctl, "nudge", "indicator", s.indicator ? "1" : "0");
     E(g_ctl, "nudge", "indicator_range", std::to_string(s.range));
+    E(g_ctl, "nudge", "launch_quiet", std::to_string(s.launch_quiet));
     if (s.z_set) {
         E(g_dmd_ini, "ZeDMD", "Enabled", s.z_enabled ? "1" : "0");
         E(g_dmd_ini, "ZeDMD", "Device", s.z_dev);
@@ -459,6 +469,7 @@ static Settings load()
     s.vel = atoi(get(g_ctl, "nudge", "is_velocity", "0").c_str()) != 0;
     s.indicator = atoi(get(g_ctl, "nudge", "indicator", "1").c_str()) != 0;
     s.range = std::clamp(atoi(get(g_ctl, "nudge", "indicator_range", "8000").c_str()), 100, 32767);
+    s.launch_quiet = std::clamp(atoi(get(g_ctl, "nudge", "launch_quiet", "750").c_str()), 0, 5000);
     if ((s.z_set = exists(g_dmd_ini))) {
         s.z_enabled = atoi(get(g_dmd_ini, "ZeDMD", "Enabled", "1").c_str()) != 0;
         s.z_dev = get(g_dmd_ini, "ZeDMD", "Device", "");
@@ -1034,6 +1045,10 @@ static void page_nudge()
     ImGui::SetNextItemWidth(300);
     ImGui::SliderFloat("Tilt", &g_s.tilt, 0, 10, "%.2f");
     help("How fast shoves fill the game's tilt meter; 0 never tilts.");
+    ImGui::SetNextItemWidth(300);
+    ImGui::SliderInt("Quiet after a launch (ms)", &g_s.launch_quiet, 0, 2000);
+    help("launch_quiet: no shove while a ball waits in the shooter lane, nor this long after it leaves it. A real "
+         "plunger let go thumps the cabinet hard enough to nudge, or tilt. 0: off.");
 
     ImGui::SeparatorText("Calibration");
     static const char *const say[5] = { "", "Keep the cabinet still...", "Shove the cabinet from the front, towards the backbox...",

@@ -26,6 +26,12 @@ int  hd_frame(const uint32_t *low, int lw, int lh, int whole, int vivid);
  * window repainted after that gets the game's frame, not freed memory */
 const uint32_t *hd_picture(int *w, int *h);
 
+/* To draw something over that picture (the nudge indicator) in its pixels
+ * x0..x1, y0..y1 (end not included): the picture, NULL when there is none.
+ * Those pixels count as changed now, and are drawn again from the page the
+ * next time. */
+uint32_t *hd_over(int x0, int y0, int x1, int y1);
+
 /* The parts of that picture that changed since this was last asked, x, y,
  * w, h each: how many (at most max), or -1 for all of it */
 int  hd_changed(int *rects, int max);
@@ -46,6 +52,7 @@ int  hd_scale(const Hd *h);
 void hd_draw(Hd *h, const uint8_t *page, const uint8_t *pal, int vivid, const uint32_t *under, int rows,
              const uint32_t **px, int *w, int *ht);
 int  hd_rects(Hd *h, int *rects, int max);    /* hd_changed, of this one */
+uint32_t *hd_over_in(Hd *h, int x0, int y0, int x1, int y1);   /* hd_over, of this one: after hd_draw */
 void hd_pull(Hd *h, int pos);                 /* hd_plunger, of this one: before hd_draw */
 
 /* --fps (motion.c): a ball the game drew, and where to lay its HD picture.

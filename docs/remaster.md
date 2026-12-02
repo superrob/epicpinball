@@ -99,8 +99,13 @@ To set a machine up:
    `[cabinet] display 1: DP-2 1280x390 at 1920,0`.
 2. If the playfield is on the wrong one, find its number there and set
    `playfield_display` in `saves/epicpinball.ini` (or pass
-   `--playfield-display N` each time). Numbers can change when monitors are
-   plugged in differently.
+   `--playfield-display N` each time). On Linux the displays are numbered
+   by where they are on the desktop, left to right, then top to bottom, as
+   the settings tool numbers them, whichever video driver lists them: SDL's
+   own order is the driver's (X11, which a cabinet run prefers, and Wayland
+   list them differently, and Wayland's can change between boots). On
+   Windows the main display is first, then the same. Numbers change when a
+   display is moved or plugged in elsewhere.
 3. Press F6 until the table reads from the front of the machine.
 4. Drag and resize the scoreboard into place, or pass
    `--score-window X,Y,W,H`. With one display it starts at the top, over the
@@ -383,7 +388,10 @@ What `--hd` leaves alone:
 - the scrolling view (the game's 320x240): the game's own picture;
 - the menus, the scoreboard and the DMD;
 - `--record`, always the game's own picture, and `--classic`;
-- a frame the nudge indicator is drawn on, which is the game's own.
+
+The nudge indicator is drawn over the HD picture, and the pixels under it
+are drawn again from the page the next time, so it moves over the table
+without leaving a trail.
 
 Vivid colours and the blur beside the picture are as without it; the CRT
 look keeps the game's rows, not four times as many.
@@ -474,9 +482,12 @@ second when the table ends: about 210 is the game at its pace.
 
 `fps = 1` in `[modes]` turns it on in every run with a window (the settings
 tool has it); `--no-fps` leaves it out for a run. The motion has been judged
-by eye on a 240 Hz desktop screen, and looks right. Not yet: a cabinet (`--cabinet` with it has run headless and on SDL's dummy
-display, with a DMD, not on a screen); Windows itself (the Windows build's
-headless pictures are the Linux build's, and it ran in a window under Wine).
+by eye on a 240 Hz desktop screen, and looks right; so it does on a real
+cabinet (Linux, KDE on Wayland, an RTX 2080, the playfield 2560x1440 at
+180 Hz, table 1, with the backbox and a ZeDMD), where a picture between
+took about 1.1 ms (nine in ten under 1.2 ms). Not yet: Windows itself
+(the Windows build's headless pictures are the Linux build's, and it ran
+in a window under Wine).
 
 ## The presenter
 

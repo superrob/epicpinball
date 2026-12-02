@@ -14,15 +14,23 @@
  * before left it; never while tilted or in the demo. The tilt meter fills by
  * 23h for each game-nudge's worth of push, so the game tilts on hard shaking
  * by its own rule. Small pushes add up rather than round away.
+ *
+ * Nor while a ball waits in the shooter lane, nor for launch_quiet ms after
+ * it has left it: a real plunger let go thumps the cabinet hard enough to
+ * read as a shove, and to tilt. The lane is the plunger's (plunger_lane):
+ * the first ball at the lane's place, or on Enigma, which has no pull, no
+ * ball up yet.
  */
 #include "nudge.h"
+#include "plunger.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
-static NudgeSettings S = { 1500, 1.0, 1.0, 0, 0, 0 };
+static NudgeSettings S = { 1500, 1.0, 1.0, 0, 0, 0, NUDGE_LAUNCH_QUIET };
 static int on, rx, ry;
 static double carry_x, carry_y, filled;
+static double quiet_until = -1;      /* ms of the game's time: no shove before then */
 static double vel_x, vel_y;          /* is_velocity: the velocity the step before saw */
 static int vel_known;
 
@@ -74,8 +82,16 @@ static void add16(uint8_t *ds, uint16_t a, int d)
 
 void nudge_step(const WatchMap *m, uint8_t *ds)
 {
-    if (!on || !m || !ds) return;
-    if (ds[m->demo] == 1 || ds[m->tilt] == 1) { carry_x = carry_y = 0; vel_known = 0; return; }
+    if (!m || !ds) return;
+    const double ms = pit_now() * 1000.0 / PIT_HZ;
+    if (quiet_until > ms + S.launch_quiet) quiet_until = -1;   /* a new game, a new table: the clock went back */
+    if (S.launch_quiet > 0 && (m->lane_x || !m->pull_inc) && plunger_lane(m, ds, 1)) {
+        if (on && quiet_until < ms) trace("[nudge] %.0f ms: a ball in the shooter lane: no shove until %d ms after it leaves\n",
+                                          ms, S.launch_quiet);
+        quiet_until = ms + S.launch_quiet;
+    }
+    if (!on) return;
+    if (ds[m->demo] == 1 || ds[m->tilt] == 1 || ms < quiet_until) { carry_x = carry_y = 0; vel_known = 0; return; }
     const int x = S.invert_x ? -rx : rx, y = S.invert_y ? -ry : ry;
     double px = -nudge_push(x, S.dead, S.strength), py = -nudge_push(y, S.dead, S.strength);
     if (S.is_velocity) {                         /* the push is the velocity's change, the whole of it now */

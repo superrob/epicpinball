@@ -23,6 +23,7 @@
 #include "ini.h"
 #include "keys.h"
 #include "hud.h"
+#include "displays.h"
 #include "hd.h"
 #include "motion.h"
 #include "vpx_import.h"
@@ -1607,6 +1608,24 @@ static void test_keys(void)
     assert(key_list("none", k, 4) == 0 && key_list("", k, 4) == 0 && key_list("LCTRL | bogus", k, 4) == -1);
 }
 
+/* displays.h: --cabinet's displays numbered by place, whatever order the
+ * video driver lists them in (a cabinet's two: XWayland lists the 1920x1080
+ * at 0,0 first, Wayland the 2560x1440 at 1920,0) */
+static void test_display_order(void)
+{
+    int o[4];
+    const int x11x[2] = { 0, 1920 }, x11y[2] = { 0, 0 }, wlx[2] = { 1920, 0 }, wly[2] = { 0, 0 };
+    display_order(x11x, x11y, 2, o);
+    assert(o[0] == 0 && o[1] == 1);
+    display_order(wlx, wly, 2, o);
+    assert(o[0] == 1 && o[1] == 0);                                   /* the same display is number 0 both ways */
+    const int x[4] = { 1920, 0, 0, -1080 }, y[4] = { 0, 1080, 0, 200 };   /* one left of the rest, two stacked */
+    display_order(x, y, 4, o);
+    assert(o[0] == 3 && o[1] == 2 && o[2] == 1 && o[3] == 0);
+    display_order(x, y, 1, o);
+    assert(o[0] == 0);
+}
+
 /* hud.c: the nudge indicator's ring at the top right, its dot where the reading is */
 static void test_hud(void)
 {
@@ -1784,6 +1803,18 @@ static void test_hd(void)
         if (round % 4 == 1) { pal[3 * 253 + 1] ^= 0x20; pal[3 * 241] ^= 8; }    /* a colour of the ball's and of the plunger's */
         hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
         OWN();
+    }
+    {   /* something drawn over the picture (the nudge indicator): changed now, and gone the next time */
+        hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+        hd_rects(h, rects, 64);
+        uint32_t *o = hd_over_in(h, w - 10, 0, w, 7);
+        assert(o == px);
+        for (int y = 0; y < 7; y++) for (int x = w - 10; x < w; x++) o[y * w + x] = 0xFF123456u;
+        const int nr = hd_rects(h, rects, 64);
+        assert(nr == -1 || (nr >= 1 && rects[0] + rects[2] == w && rects[1] == 0));
+        hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+        OWN();
+        assert(hd_rects(h, rects, 64) != 0);                        /* and those pixels sent again */
     }
     for (int k = 0; k < 12; k++) {                                  /* the ball rolls a pixel at a time, over the lamp and the flipper */
         memcpy(page, k & 1 ? lit : base, W * H);
@@ -1992,6 +2023,14 @@ static void test_hd(void)
         assert(!memcmp(found, px, sizeof found));
         hd_ball_counts(h, counts);
         assert(counts[0] == BN && !counts[1] && !counts[2] && !counts[3]);
+        {   /* drawn over, the page and the balls the same: the picture as it was, not the one drawn over */
+            uint32_t *o = hd_over_in(h, 0, 0, 12, 9);
+            for (int y = 0; y < 9; y++) for (int x = 0; x < 12; x++) o[y * w + x] = 0xFF123456u;
+            hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+            assert(!memcmp(found, px, sizeof found));
+            hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+            assert(!memcmp(found, px, sizeof found));
+        }
         hd_rects(h, rects, 64);
         g.qx = 29 * S + 1;                                          /* a quarter of a pixel on */
         hd_balls(h, &g, 1, NULL, 0, NULL);
@@ -2298,6 +2337,41 @@ static void test_nudge(void)
     assert(nudge_now(&nx, &ny) && nx == 100 && ny == -200);          /* the indicator's: inverted as set */
     st.invert_y = 0; st.is_velocity = 0;
     nudge_settings(&st);
+
+    /* launch_quiet: no shove while the ball waits in the shooter lane, nor for
+     * that long after it left (a plunger let go thumps the cabinet) */
+    {
+        const uint64_t was = pit_at;
+        #define AT_MS(t) (pit_at = (uint64_t)((t) * PIT_HZ / 1000.0))
+        m.x = 0x150; m.y = 0x152; m.lane_x = 0x118; m.lane_y = 0xDC; m.pull_inc = 0xC;
+        m.over = 0x133; m.count = 0x134;
+        st.launch_quiet = 750;
+        nudge_settings(&st);
+        memset(ds + 0x110, 0, 0x20);
+        ds[0x131] = 0;
+        ds[0x150] = 0x20; ds[0x151] = 0x01; ds[0x152] = 0x40; ds[0x153] = 0x01;   /* the ball at 120h, 140h: in the lane */
+        nudge_reading(1, -32767, 0);                                 /* the plunger's thump */
+        AT_MS(100000);
+        nudge_step(&m, ds);
+        assert(VX(0) == 0 && ds[0x131] == 0);                        /* no push, nothing on the meter */
+        ds[0x152] = 0xC0; ds[0x153] = 0;                             /* launched: up the lane, out of it at 100 s */
+        AT_MS(100400);
+        nudge_step(&m, ds);
+        assert(VX(0) == 0 && ds[0x131] == 0);                        /* 400 ms after: still quiet */
+        AT_MS(100760);
+        nudge_step(&m, ds);
+        assert(VX(0) == NUDGE_STEP && ds[0x131] > 0);                /* 760 ms after: a shove again */
+        st.launch_quiet = 0;                                         /* off: in the lane, a shove pushes */
+        nudge_settings(&st);
+        ds[0x152] = 0x40; ds[0x153] = 0x01;
+        AT_MS(100800);
+        nudge_step(&m, ds);
+        assert(VX(0) == 2 * NUDGE_STEP);
+        m.x = m.y = m.lane_x = m.lane_y = m.pull_inc = m.over = m.count = 0;
+        nudge_settings(&st);
+        pit_at = was;
+        #undef AT_MS
+    }
     #undef VX
     #undef VY
 
@@ -2334,6 +2408,7 @@ int main(void)
     test_ini();
     test_keys();
     test_hud();
+    test_display_order();
     test_hd();
     test_vpx_import();
 #ifndef _WIN32

@@ -926,4 +926,25 @@ const uint32_t *hd_picture(int *w, int *h)
     return cur->out;
 }
 
+uint32_t *hd_over(int x0, int y0, int x1, int y1) { return cur && have ? hd_over_in(cur, x0, y0, x1, y1) : NULL; }
+
+uint32_t *hd_over_in(Hd *h, int x0, int y0, int x1, int y1)
+{
+    if (!h->out || !h->cell) return NULL;
+    const int S = h->s, rows = h->h + h->rows;
+    int px0 = x0 / S, py0 = y0 / S, px1 = (x1 + S - 1) / S, py1 = (y1 + S - 1) / S;   /* in the page's pixels */
+    if (px0 < 0) px0 = 0;
+    if (py0 < 0) py0 = 0;
+    if (px1 > h->w) px1 = h->w;
+    if (py1 > rows) py1 = rows;
+    for (int y = py0; y < py1; y++)
+        for (int x = px0; x < px1; x++) {
+            if (y < h->h) h->shown[(size_t)y * h->w + x] = 0xFFFFFFFFu;            /* not what is there now */
+            else h->under[(size_t)(y - h->h) * h->w + x] ^= 0xFFFFFFFFu;
+            h->cell[(y / CELL) * h->cw + x / CELL] = 1;
+        }
+    h->scanned = 0;                                     /* --fps: not the same picture as before, whatever the page */
+    return h->out;
+}
+
 int hd_changed(int *rects, int max) { return cur ? hd_rects(cur, rects, max) : -1; }

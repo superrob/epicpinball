@@ -37,6 +37,7 @@
 #include "backbox.h"
 #include "hd.h"
 #include "motion.h"
+#include "displays.h"
 #include <ctype.h>
 #ifdef _WIN32
 #include <windows.h>
@@ -190,6 +191,16 @@ static void compose_hud(void)
     int x, y;
     if (holding || fw != 320 || !vga_table_up() || !nudge_now(&x, &y)) return;   /* a table: not the menus, nor the text screen */
     if (!nudge_traced() && !pad_nudge_indicator()) return;
+    int w, h;
+    if (hd_view && hd_picture(&w, &h)) {               /* --hd: on its picture, which stays the one shown */
+        const double asp = frame_aspect * h / w;
+        const int s = w / 320, x0 = w - 32 * s, y1 = (int)(32 * s * asp) + 4;   /* hud_nudge's corner, and a margin */
+        uint32_t *px = hd_over(x0, 0, w, y1);
+        if (px) {
+            hud_nudge(px, w, h, asp, x, y, nudge_get_settings()->dead, pad_nudge_range());
+            return;
+        }
+    }
     hud_nudge(frame, fw, fh, frame_aspect * fh / fw, x, y, nudge_get_settings()->dead, pad_nudge_range());
     hd_view = 0;                                       /* it is drawn on the game's frame: that one is shown */
 }
@@ -1410,11 +1421,19 @@ static void cabinet_open(void)
     uint64_t t = host_us();
     int n = SDL_GetNumVideoDisplays();
     if (n < 1) fatal("SDL displays: %s", SDL_GetError());
+    if (n > 16) n = 16;
+    int dx[16], dy[16], sdl[16];                     /* sdl[k]: SDL's number for display k, numbered by place (displays.h) */
     for (int i = 0; i < n; i++) {
         SDL_Rect b = { 0 };
-        const char *name = SDL_GetDisplayName(i);
         SDL_GetDisplayBounds(i, &b);
-        fprintf(stderr, "[cabinet] display %d: %s %dx%d at %d,%d\n", i, name ? name : "?", b.w, b.h, b.x, b.y);
+        dx[i] = b.x; dy[i] = b.y;
+    }
+    display_order(dx, dy, n, sdl);
+    for (int k = 0; k < n; k++) {
+        SDL_Rect b = { 0 };
+        const char *name = SDL_GetDisplayName(sdl[k]);
+        SDL_GetDisplayBounds(sdl[k], &b);
+        fprintf(stderr, "[cabinet] display %d: %s %dx%d at %d,%d\n", k, name ? name : "?", b.w, b.h, b.x, b.y);
     }
     int pd = cab_display;
     if (pd < 0 || pd >= n) {
@@ -1440,7 +1459,7 @@ static void cabinet_open(void)
     if (bbd >= 0) bd = bbd;                          /* with a backbox: on it, at its foot, as a DMD under a backglass */
     if (!placed) {
         SDL_Rect b = { 0, 0, 960, 87 };
-        SDL_GetDisplayBounds(bd, &b);
+        SDL_GetDisplayBounds(sdl[bd], &b);
         int w = b.w < 960 ? b.w : 960, h = g_opt.dmd ? w / 4 : w * 29 / 320;
         r.left = b.x + (b.w - w) / 2;
         r.top = bbd >= 0 ? b.y + b.h - h : n > 1 ? b.y + (b.h - h) / 2 : b.y;
@@ -1450,11 +1469,11 @@ static void cabinet_open(void)
 
     const uint32_t flags = SDL_WINDOW_HIDDEN | SDL_WINDOW_BORDERLESS | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
     /* CENTERED_DISPLAY, not UNDEFINED_DISPLAY: sdl2-compat drops the latter's display on Wayland */
-    int any = SDL_WINDOWPOS_CENTERED_DISPLAY(bd), there = SDL_WINDOWPOS_CENTERED_DISPLAY(pd);
+    int any = SDL_WINDOWPOS_CENTERED_DISPLAY(sdl[bd]), there = SDL_WINDOWPOS_CENTERED_DISPLAY(sdl[pd]);
     if (bbd >= 0) {                                  /* the backbox: its whole display, made before the scoreboard */
         SDL_Rect b = { 0, 0, 1280, 720 };
-        SDL_GetDisplayBounds(bbd, &b);
-        const int at = SDL_WINDOWPOS_CENTERED_DISPLAY(bbd);
+        SDL_GetDisplayBounds(sdl[bbd], &b);
+        const int at = SDL_WINDOWPOS_CENTERED_DISPLAY(sdl[bbd]);
         bbox.wnd = SDL_CreateWindow("Epic Pinball backbox", board.x11 ? b.x : at, board.x11 ? b.y : at, b.w, b.h,
                                     flags | SDL_WINDOW_SKIP_TASKBAR);
         if (!bbox.wnd || !present_prepare(bbox.wnd)) fatal("SDL backbox window: %s", SDL_GetError());
@@ -1858,6 +1877,7 @@ static void window_between(void)
     const int up = hd_frame(frame, fw, fh, !g_opt.cabinet, S.look);
     if (hide) dmd_hide(0);
     if (!up) return;                                   /* its table has gone: the next whole frame says what is up */
+    compose_hud();                                     /* the nudge indicator, drawn again over what was under it */
     paint();
     shown_between++;
     /* The game runs on this thread and has a retrace to catch: these pictures may take a fifth of its time and no

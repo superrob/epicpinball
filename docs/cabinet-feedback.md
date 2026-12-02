@@ -939,6 +939,7 @@ invert_y = 0
 is_velocity = 0              ; 1 if the board reports velocity, not acceleration
 indicator = 1                ; the ring on the playfield showing the reading
 indicator_range = 8000       ; the reading that takes it to the ring
+launch_quiet = 750           ; ms: no shove while a ball waits to be launched, nor this long after
 left_button = none           ; button numbers: the game's own nudge, Z / and Space
 right_button = none
 up_button = none
@@ -973,6 +974,13 @@ up_button = none
   it): lower shows small shoves bigger. It only draws; the push is
   `strength`'s. It turns with the playfield in a cabinet. Shots and
   recordings leave it out; `indicator = 0` hides it.
+- **Quiet at a launch.** A real plunger let go thumps the cabinet, enough to
+  read as a hard shove and fill the tilt meter. So while a ball waits in the
+  shooter lane, and for `launch_quiet` milliseconds (750) after it has left
+  it, the accelerometer pushes nothing and adds nothing to the meter. The
+  lane is the plunger's own (the first ball at the lane's place; on Enigma,
+  which has no pull, no ball up yet). `0` turns it off; nudge buttons are the
+  game's own nudge and are not held back.
 - **Buttons** press Z, / and Space while held, the game's nudge exactly,
   with its own tilt rules. Any of the game's actions can have buttons too:
   `[buttons]` below.
