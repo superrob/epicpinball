@@ -420,7 +420,7 @@ def scenario_backbox(out):
     ]
 
 
-HD_CHECKS = 10           # scenario_hd's
+HD_CHECKS = 18           # scenario_hd's
 
 
 def hd_tool():
@@ -443,7 +443,13 @@ def scenario_hd(out):
     from. The one thing --hd draws that the game does not: with a cabinet's
     plunger (a scripted sensor here), the HD plunger is where that is. So
     the picture then differs from the game's, in the plunger's window and
-    nowhere else."""
+    nowhere else.
+
+    --fps on top of it lays the ball where it is at that moment and not where
+    the page has it. The game must be the same game (its sound, sample for
+    sample), the picture must differ from --hd's only round a ball, and the
+    game's balls must be on the page as src/motion.c takes them to be: where
+    its blitter is told, less what the collision map covers."""
     def four_times(path):
         d = open(path, 'rb').read()
         w, h = struct.unpack_from('<ii', d, 18)
@@ -485,9 +491,27 @@ def scenario_hd(out):
                         outside += 1
         return inside, outside
 
+    def box(a, b):
+        """the rectangle two pictures of one size differ in: (w, h), (0, 0) if the same, None if they cannot be compared"""
+        if not (os.path.exists(a) and os.path.exists(b)):
+            return None
+        da, db = open(a, 'rb').read(), open(b, 'rb').read()
+        w, h = struct.unpack_from('<ii', da, 18)
+        if (w, h) != struct.unpack_from('<ii', db, 18):
+            return None
+        x0, x1, y0, y1 = w, -1, abs(h), -1
+        for y in range(abs(h)):
+            ra, rb = da[54 + y * w * 4:54 + (y + 1) * w * 4], db[54 + y * w * 4:54 + (y + 1) * w * 4]
+            if ra == rb:
+                continue
+            xs = [x for x in range(w) if ra[x * 4:x * 4 + 4] != rb[x * 4:x * 4 + 4]]
+            x0, x1, y0, y1 = min(x0, xs[0]), max(x1, xs[-1]), min(y0, y), max(y1, y)
+        return (x1 - x0 + 1, y1 - y0 + 1) if x1 >= 0 else (0, 0)
+
     res = []
     dim = flip = pulled = False
     window = None
+    fps = []
     for n, views in ((1, (('cabinet', ['--cabinet']),)), (9, (('cabinet', ['--cabinet']), ('whole', ['--whole-table'])))):
         keys, p, end = table_keys(n)
         shots = {f's{k:02d}': p + 1500 + k * 2200 for k in range(12)}
@@ -506,6 +530,18 @@ def scenario_hd(out):
             ok = made.returncode == 0 and f'[hd] table {n}: ' in log and same(lo, hi, sorted(shots))
             what = "--cabinet's playfield" if view == 'cabinet' else 'the whole table, its scoreboard under it'
             res.append((f'hd: table {n}, {what}: with pages of its own pixels, the game\'s own picture four times the size', ok))
+            if view == 'cabinet':                           # --fps: the same game, the ball where it is now
+                fd = os.path.join(out, f'table{n}-cabinet-fps')
+                os.makedirs(os.path.join(fd, 'save', 'hd'), exist_ok=True)
+                if os.path.exists(os.path.join(pages, f'table{n}.hd')):
+                    shutil.copy(os.path.join(pages, f'table{n}.hd'), os.path.join(fd, 'save', 'hd'))
+                _, flog = run(fd, end / 1000, keys, shots, extra + ['--hd', '--fps'])
+                wav = [open(os.path.join(d, 'audio.wav'), 'rb').read() if os.path.exists(os.path.join(d, 'audio.wav')) else d.encode()
+                       for d in (hi, fd)]
+                boxes = [box(os.path.join(hi, k + '.bmp'), os.path.join(fd, k + '.bmp')) for k in sorted(shots)]
+                m = re.search(r"\[fps\] balls' pixels as the game draws them: (\d+), not: (\d+); "
+                              r"covered ones the map's colour: (\d+), not: (\d+)", flog)
+                fps.append((n, wav[0] == wav[1] and len(wav[0]) > 100000, boxes, [int(v) for v in m.groups()] if m else None))
             if n == 1:
                 lv = [luma(read_bmp(os.path.join(lo, k + '.bmp'))) for k in sorted(shots) if os.path.exists(os.path.join(lo, k + '.bmp'))]
                 dim = bool(lv) and min(lv) < 0.7 * max(lv)
@@ -566,6 +602,24 @@ def scenario_hd(out):
               and not differs(os.path.join(a, 'w2.bmp'), os.path.join(b, 'w2.bmp'), window)[1]
               and data(a, 'w2') != data(a, 'w0'))           # the game's own did follow: a ball was waiting
     res.append(('hd: pulled with a ball waiting: the HD plunger is there before the game\'s, and nothing else differs', ok))
+    for n, same_game, boxes, model in fps:
+        res.append((f'fps: table {n}: the game is the same game with it (its sound, sample for sample)', same_game))
+        # a ball is 15 pixels across and goes at most 15 between two of the game's pictures: 60 HD pixels each
+        res.append((f'fps: table {n}: the picture is --hd\'s but for the ball, which is elsewhere in some frames',
+                    None not in boxes and all(w <= 140 and h <= 140 for w, h in boxes) and sum(w > 0 for w, h in boxes) >= 5))
+        res.append((f'fps: table {n}: the game\'s balls are on the page where and as its blitter and collision map say',
+                    bool(model) and model[0] > 1000 and model[1] * 10 < model[0] and model[3] * 10 <= model[2]))    # table 1 draws sparks over them
+    maps = []
+    for n in range(1, 14):
+        f = os.path.join(ROOT, 'work', 'feedback', f'ep{n}.map')
+        maps.append(os.path.exists(f) and any(l.startswith('ball ep') for l in open(f)))
+    res.append(('fps: every table\'s map but Enigma\'s says how its ball is drawn', maps == [n != 8 for n in range(1, 14)]))
+    d = os.path.join(out, 'fps-alone')
+    keys, p, _ = table_keys(9)
+    code, log = run(d, (p + 3000) / 1000, keys, {'s': p + 2500}, ['--cabinet', '--fps'])
+    alone = os.path.join(d, 's.bmp')
+    res.append(('fps: without --hd it says so, and the picture is the game\'s own',
+                code == 0 and '--fps needs --hd' in log and os.path.exists(alone) and read_bmp(alone)[0] == 320))
     d = os.path.join(out, 'damaged')
     os.makedirs(os.path.join(d, 'save', 'hd'), exist_ok=True)
     open(os.path.join(d, 'save', 'hd', 'table9.hd'), 'wb').write(b'EPHD\x04\0\0\0\x10\0\0\0not one')

@@ -46,12 +46,24 @@
  * entries that changed (a lamp's flashing colour is a few cells; a fade is
  * every entry and the whole picture, some 4 ms a frame while it lasts).
  *
+ * With --fps (motion.c) the ball is not shown where the page has it but
+ * where it is at that moment: the game moves it three times for each picture
+ * it draws, and finer than a pixel. The balls the game drew are given
+ * (hd_balls): the page's own are left out of the picture, as what is under
+ * them, and the HD ball laid at its place in HD pixels, less the pixels the
+ * game's own rule hides there (the collision map's covering colours: a ramp
+ * over the ball). What a laid ball is over is drawn again before the next
+ * picture. A ball at the place the page has it is the picture without --fps;
+ * and where the page is between two of the game's pictures (the old ball
+ * wiped, the new one half drawn) the ball is whole all the same.
+ *
  * A lamp's rectangle is lit when more of it is as its lit picture than as
  * its unlit one. That only chooses between the two HD pages where both
  * have the same byte; where they differ the byte itself says which.
  */
 #include "hd.h"
 #include "machine.h"
+#include "motion.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -139,6 +151,19 @@ struct Hd {
     uint8_t *isball;                  /* and that the page has the ball's own byte there */
     int pull;                         /* a cabinet's plunger: 0 to 1000 pulled, or -1 */
     uint32_t lane_uses[8], ball_uses[8];   /* the palette entries each can show */
+
+    /* --fps: the balls the game drew, laid where they are now */
+    int motion;                       /* on: the page's own balls are left out */
+    HdBall given[2][BALLS];           /* those of the frame drawn last, and of the one before */
+    int ngiven[2], set;               /* set: the one of the two the page has */
+    uint8_t there[BALLS];             /* of that one: the page has this ball */
+    const uint8_t *cover;             /* the collision map, the page's size */
+    uint32_t *relaid;                 /* the page pixels a laid ball is over: drawn again first */
+    int nrelaid, maxrelaid;
+    uint8_t *last;                    /* what the picture was last worked out from: the page, */
+    HdBall last_given[2][BALLS];      /* the balls */
+    int last_n[2], last_pull, scanned;   /* and the plunger */
+    unsigned long counts[4];
 };
 
 static uint16_t rd16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
@@ -153,7 +178,7 @@ void hd_close(Hd *h)
         free(h->part[i].mask);
         for (int k = 0; k < PARTS; k++) { free(h->part[i].ref[k]); free(h->part[i].code[k]); }
     }
-    free(h->inpart); free(h->onball); free(h->isball);
+    free(h->inpart); free(h->onball); free(h->isball); free(h->relaid); free(h->last);
     if (h->lane) {
         free(h->lane->under); free(h->lane->pic); free(h->lane->solid); free(h->lane->alpha);
         free(h->lane->ucode); free(h->lane->code);
@@ -225,11 +250,11 @@ Hd *hd_open(const uint8_t *file, size_t len, const char **why)
     h->base = malloc(page); h->lit = malloc(page); h->lamps = malloc(8u * h->nlamps + 1); h->mix = malloc(4u * h->nmix);
     h->code[0] = malloc(2 * big); h->code[1] = malloc(2 * big);
     h->rgb = malloc(4u * h->nmix); h->inlit = malloc(page); h->shown = malloc(4 * page); h->inpart = calloc(page, 1);
-    h->onball = calloc(page, 2); h->isball = calloc(page, 1);
+    h->onball = calloc(page, 2); h->isball = calloc(page, 1); h->last = malloc(page);
     h->cw = (h->w + CELL - 1) / CELL;
     h->pull = -1;
     if (!h->base || !h->lit || !h->lamps || !h->mix || !h->code[0] || !h->code[1] || !h->rgb || !h->inlit || !h->shown || !h->inpart
-        || !h->onball || !h->isball)
+        || !h->onball || !h->isball || !h->last)
         return bad(h, raw, why, "no memory");
     memcpy(h->base, p, page); p += page;
     memcpy(h->lit, p, page); p += page;
@@ -301,6 +326,8 @@ Hd *hd_open(const uint8_t *file, size_t len, const char **why)
                         if (b->alpha[(size_t)(y * h->s + j) * b->w * h->s + x * h->s + i]) b->any[y * b->w + x] = 1;
             }
         if (!b->n) return bad(h, raw, why, "a damaged HD page");
+        h->maxrelaid = BALLS * (b->w + 1) * (b->h + 1);
+        if (!(h->relaid = malloc(4 * (size_t)h->maxrelaid))) return bad(h, raw, why, "no memory");
         /* looked for by its middle and four pixels round it, each the pixel of its own nearest there */
         static const int at[MARKS][2] = { { 2, 2 }, { 1, 1 }, { 3, 1 }, { 1, 3 }, { 3, 3 } };
         for (int k = 0; k < MARKS; k++) {
@@ -492,6 +519,85 @@ static void balls_find(Hd *h, const uint8_t *page)
     }
 }
 
+/* --fps: is a ball hidden at this page pixel, by the game's rule */
+static int covered(const Hd *h, const HdBall *g, size_t q)
+{
+    return h->cover && h->cover[q] > g->lo && h->cover[q] <= g->hi;
+}
+
+/* A ball the game drew with its picture's corner at g->x, g->y (the file's
+ * has a pixel's margin round that): how many of its own pixels that nothing
+ * covers the page has as its picture has them (hit), and has otherwise.
+ * mark: those are the ball's own on the page. counts: and counted */
+static void ball_fit(Hd *h, const uint8_t *page, const HdBall *g, int *hit, int *miss, int mark, unsigned long *counts)
+{
+    const Ball *b = h->ball;
+    *hit = *miss = 0;
+    for (int j = 0; j < b->h; j++)
+        for (int i = 0; i < b->w; i++) {
+            const uint8_t v = b->pic[j * b->w + i];
+            const int x = g->x - 1 + i, y = g->y - 1 + j;
+            if (!v || x < 0 || y < 0 || x >= h->w || y >= h->h) continue;
+            const size_t q = (size_t)y * h->w + x;
+            if (covered(h, g, q)) {
+                if (counts) counts[page[q] == h->cover[q] ? 2 : 3]++;
+                continue;
+            }
+            if (page[q] == v) { ++*hit; if (mark) h->isball[q] = 1; }
+            else ++*miss;
+        }
+    if (counts) { counts[0] += (unsigned long)*hit; counts[1] += (unsigned long)*miss; }
+}
+
+/* The balls given: which of the two frames' the page has (the one more of
+ * whose pixels are there), and of that one's, which are on the page: most
+ * of what nothing covers is, or all of it is covered */
+static void balls_given(Hd *h, const uint8_t *page)
+{
+    int most = -1, hit, miss;
+    memset(h->isball, 0, (size_t)h->w * h->h);
+    h->set = 0;
+    for (int s = 0; s < 2; s++) {
+        int sum = 0;
+        for (int k = 0; k < h->ngiven[s]; k++) { ball_fit(h, page, &h->given[s][k], &hit, &miss, 0, NULL); sum += hit; }
+        if (sum > most) { most = sum; h->set = s; }
+    }
+    for (int k = 0; k < h->ngiven[h->set]; k++) {
+        ball_fit(h, page, &h->given[h->set][k], &hit, &miss, 0, NULL);
+        h->there[k] = hit > miss || !(hit + miss);
+        ball_fit(h, page, &h->given[h->set][k], &hit, &miss, 1, h->there[k] ? h->counts : NULL);   /* what there is of it */
+    }
+}
+
+static int floor_div(int a, int b) { return a >= 0 ? a / b : -((-a + b - 1) / b); }
+
+/* A given ball's HD picture over the picture, its corner at g->qx, g->qy
+ * HD pixels, less what the game's rule hides there */
+static void ball_lay(Hd *h, const HdBall *g)
+{
+    const Ball *b = h->ball;
+    const int S = h->s, W = h->w * S, BW = b->w * S, BH = b->h * S;
+    const int X0 = g->qx - S, Y0 = g->qy - S;           /* its picture's, with the margin */
+    for (int py = floor_div(Y0, S); py <= floor_div(Y0 + BH - 1, S); py++)
+        for (int px = floor_div(X0, S); px <= floor_div(X0 + BW - 1, S); px++) {
+            if (px < 0 || py < 0 || px >= h->w || py >= h->h) continue;
+            const size_t q = (size_t)py * h->w + px;
+            if (covered(h, g, q)) continue;
+            int any = 0;
+            for (int j = 0; j < S; j++)
+                for (int i = 0; i < S; i++) {
+                    const int sx = px * S + i - X0, sy = py * S + j - Y0;
+                    if (sx < 0 || sy < 0 || sx >= BW || sy >= BH || !b->alpha[(size_t)sy * BW + sx]) continue;
+                    uint32_t *o = h->out + (size_t)(py * S + j) * W + px * S + i;
+                    *o = over(*o, h->rgb[b->code[(size_t)sy * BW + sx]], b->alpha[(size_t)sy * BW + sx]);
+                    any = 1;
+                }
+            if (!any || h->nrelaid == h->maxrelaid) continue;
+            h->relaid[h->nrelaid++] = (uint32_t)q;
+            h->cell[(py / CELL) * h->cw + px / CELL] = 1;
+        }
+}
+
 /* A page pixel at the scale, as `key` says (shown's): into c, s*s of them */
 static void pixel(const Hd *h, int x, int y, uint32_t key, uint32_t *c)
 {
@@ -581,6 +687,38 @@ void hd_draw(Hd *h, const uint8_t *page, const uint8_t *pal, int vivid, const ui
             h->all = 1;
         }
         h->drawn = 1;
+        h->scanned = 0;
+    }
+
+    for (int k = 0; k < h->nrelaid; k++) {             /* --fps: what a ball was laid over, as it is without it */
+        const uint32_t q = h->relaid[k];
+        const int x = (int)(q % (uint32_t)h->w), y = (int)(q / (uint32_t)h->w);
+        h->cell[(y / CELL) * h->cw + x / CELL] = 1;
+        if (h->shown[q] == 0xFFFFFFFFu) continue;       /* drawn again below anyway */
+        uint32_t c[64], *o = h->out + (size_t)y * S * W + x * S;
+        pixel(h, x, y, h->shown[q], c);
+        for (int j = 0; j < S; j++, o += W) memcpy(o, c + j * S, 4 * (size_t)S);
+    }
+    h->nrelaid = 0;
+
+    /* --fps shows more pictures than the game draws: the page, the balls it
+     * has and the plunger as they were the last time are the same picture
+     * under the balls, and only those are laid again */
+    int same = h->motion && h->scanned && h->pull == h->last_pull && !memcmp(page, h->last, n);
+    for (int s = 0; s < 2 && same; s++) {
+        same = h->ngiven[s] == h->last_n[s];
+        for (int k = 0; k < h->ngiven[s] && same; k++) {
+            const HdBall *a = &h->given[s][k], *b = &h->last_given[s][k];
+            same = a->x == b->x && a->y == b->y && a->lo == b->lo && a->hi == b->hi;      /* where it is laid is not the page's */
+        }
+    }
+    if (same) goto under;
+    if (h->motion) {
+        memcpy(h->last, page, n);
+        memcpy(h->last_given, h->given, sizeof h->given);
+        memcpy(h->last_n, h->ngiven, sizeof h->ngiven);
+        h->last_pull = h->pull;
+        h->scanned = 1;
     }
 
     /* which lamps are lit */
@@ -621,7 +759,8 @@ void hd_draw(Hd *h, const uint8_t *page, const uint8_t *pal, int vivid, const ui
 
     Lane *const l = h->lane;
     if (l) lane_find(h, page);
-    if (h->ball) balls_find(h, page);
+    if (h->ball && h->motion) balls_given(h, page);
+    else if (h->ball) balls_find(h, page);
 
     for (int y = 0; y < h->h; y++) {
         const size_t r = (size_t)y * h->w;
@@ -650,6 +789,7 @@ void hd_draw(Hd *h, const uint8_t *page, const uint8_t *pal, int vivid, const ui
             for (int j = 0; j < S; j++, o += W) memcpy(o, c + j * S, 4 * (size_t)S);
         }
     }
+under:
     for (int y = 0; y < rows; y++)                     /* under the page: as it is */
         for (int x = 0; x < h->w; x++) {
             const uint32_t v = under[(size_t)y * h->w + x];
@@ -658,8 +798,36 @@ void hd_draw(Hd *h, const uint8_t *page, const uint8_t *pal, int vivid, const ui
             h->cell[((h->h + y) / CELL) * h->cw + x / CELL] = 1;
             block(h, x, h->h + y, v);
         }
+    if (h->motion) {                                   /* --fps: the balls, where they are now */
+        int told = 0;
+        for (int s = 0; s < 2; s++)
+            for (int k = 0; k < h->ngiven[s]; k++)
+                if (h->given[s][k].lay) { ball_lay(h, &h->given[s][k]); told = 1; }
+        for (int k = 0; !told && k < h->ngiven[h->set]; k++)
+            if (h->there[k]) ball_lay(h, &h->given[h->set][k]);
+    }
     *px = h->out; *w = W; *ht = (h->h + rows) * S;
 }
+
+void hd_balls(Hd *h, const HdBall *a, int na, const HdBall *b, int nb, const uint8_t *cover)
+{
+    const int on = na >= 0 && h->ball;
+    if (on != h->motion) {                              /* from one way to the other: every pixel again */
+        h->motion = on;
+        h->drawn = 0;
+        h->nrelaid = 0;
+        memset(h->onball, 0, 2 * (size_t)h->w * h->h);
+        memset(h->isball, 0, (size_t)h->w * h->h);
+    }
+    if (!on) return;
+    h->ngiven[0] = na > BALLS ? BALLS : na;
+    h->ngiven[1] = nb < 0 ? 0 : nb > BALLS ? BALLS : nb;
+    if (h->ngiven[0]) memcpy(h->given[0], a, (size_t)h->ngiven[0] * sizeof *a);
+    if (h->ngiven[1]) memcpy(h->given[1], b, (size_t)h->ngiven[1] * sizeof *b);
+    h->cover = cover;
+}
+
+void hd_ball_counts(const Hd *h, unsigned long counts[4]) { memcpy(counts, h->counts, sizeof h->counts); }
 
 void hd_pull(Hd *h, int pos) { h->pull = pos < 0 ? -1 : pos > 1000 ? 1000 : pos; }
 
@@ -698,6 +866,10 @@ void hd_plunger(int pos) { pulled = pos; }
 
 void hd_table(const LiftedImage *img)
 {
+    if (cur && cur->motion)                             /* testing: how well the page's balls were as told */
+        trace("[fps] balls' pixels as the game draws them: %lu, not: %lu; covered ones the map's colour: %lu, not: %lu\n",
+              cur->counts[0], cur->counts[1], cur->counts[2], cur->counts[3]);
+    motion_table();
     hd_close(cur);
     cur = NULL;
     have = 0;
@@ -736,6 +908,13 @@ int hd_frame(const uint32_t *low, int lw, int lh, int whole, int vivid)
     if (!cur || !vga_page_bytes(page, &pw, &ph, pal, whole)) return 0;
     if (pw != cur->w || ph != cur->h || lw != pw || lh < ph) return 0;
     hd_pull(cur, pulled >= PULL_FROM ? pulled : -1);
+    {   /* --fps: the balls the game drew, where they are at this moment */
+        HdBall a[BALLS], b[BALLS];
+        int na = -1, nb = 0;
+        const uint8_t *cover = NULL;
+        if (!motion_balls(cur->s, a, &na, b, &nb, BALLS, &cover)) na = -1;
+        hd_balls(cur, a, na, b, nb, cover);
+    }
     hd_draw(cur, page, pal, vivid, low + (size_t)ph * lw, lh - ph, &px, &w, &h);
     return have = 1;
 }

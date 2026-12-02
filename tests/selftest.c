@@ -24,6 +24,7 @@
 #include "keys.h"
 #include "hud.h"
 #include "hd.h"
+#include "motion.h"
 #include "vpx_import.h"
 #include <assert.h>
 #ifndef _WIN32
@@ -376,6 +377,23 @@ static void test_feedback_map(void)
         *o = 0;
         WatchMap w;
         assert(watch_map_parse(crlf, &w, &why) && !memcmp(&w, &m, sizeof w));
+    }
+    {                                                     /* --fps: how a ball is drawn, a line a map may have */
+        static char more[sizeof k_map + 64];
+        const size_t body = strlen(k_map) - 4;            /* before its "end" */
+        WatchMap w;
+        assert(!*m.ball_fn && !strcmp(k_map + body, "end\n"));
+        static const char *const bad[] = { "ball ep1_37708 6A18 6A24 677E B4 CF BB\n", "ball ep1_37708 0 6A24 677E B4 CF BB C7\n",
+                                           "ball ep1_37708 6A18 6A24 677E CF B4 BB C7\n", "ball ep1_37708 6A18 6A24 677E B4 CF BB 1C7\n",
+                                           "ball ep1_37708 6A18 6A24 0 B4 CF BB C7\n" };
+        snprintf(more, sizeof more, "%.*sball ep1_37708 6A18 6A24 677E B4 CF BB C7\nend\n", (int)body, k_map);
+        assert(watch_map_parse(more, &w, &why));
+        assert(!strcmp(w.ball_fn, "ep1_37708") && w.frac_x == 0x6A18 && w.frac_y == 0x6A24 && w.ball_layer == 0x677E);
+        assert(w.cover[0][0] == 0xB4 && w.cover[0][1] == 0xCF && w.cover[1][0] == 0xBB && w.cover[1][1] == 0xC7);
+        for (int i = 0; i < 5; i++) {
+            snprintf(more, sizeof more, "%.*s%send\n", (int)body, k_map, bad[i]);
+            assert(!watch_map_parse(more, &w, &why) && strstr(why, "ball"));
+        }
     }
     assert(watch_zone(&m, WZ_HOLE, 0xF6, 219, 50) == 1 && watch_zone(&m, WZ_HOLE, 0xF6, 220, 50) == 2);
     assert(watch_zone(&m, WZ_RAMP, 0xF6, 220, 50) == 7 && watch_zone(&m, WZ_RAMP, 0xF6, 219, 50) < 0);
@@ -1957,7 +1975,121 @@ static void test_hd(void)
         if (bpic[y * BW + x]) page[(2 + y) * W + 30 + x] = bpic[y * BW + x];
     hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
     OWN();
+
+    /* --fps: the balls the game drew are given, and laid where they are now.
+     * BALL(28, 2) is a ball whose picture's corner the game has at 29, 3 */
+    {
+        static uint32_t found[W * S * H * S];
+        static uint8_t cover[W * H];
+        unsigned long counts[4];
+        HdBall g = { 29, 3, 29 * S, 3 * S, 0, 0, 0 }, far = { 13, 20, 13 * S, 20 * S, 0, 0, 0 };
+        memcpy(page, base, W * H);
+        BALL(28, 2);
+        hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+        memcpy(found, px, sizeof found);
+        hd_balls(h, &g, 1, NULL, 0, NULL);                          /* where the page has it: the same picture */
+        hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+        assert(!memcmp(found, px, sizeof found));
+        hd_ball_counts(h, counts);
+        assert(counts[0] == BN && !counts[1] && !counts[2] && !counts[3]);
+        hd_rects(h, rects, 64);
+        g.qx = 29 * S + 1;                                          /* a quarter of a pixel on */
+        hd_balls(h, &g, 1, NULL, 0, NULL);
+        hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+        assert(HDPX((28 + 4) * S + 2, (2 + 4) * S + 1) == OVER(COL(base[(2 + 4) * W + 32]), COL(40), 128));
+        assert(HDPX((28 + 4) * S + 1, (2 + 4) * S + 1) == COL(bpic[4 * BW + 4]));
+        assert(HDPX(29 * S, (2 + 4) * S + 2) == COL(base[(2 + 4) * W + 29]));   /* where the page has the ball and it is not: what is under it */
+        assert(HDPX(29 * S + 1, (2 + 4) * S + 2) == COL(bpic[4 * BW + 1]));
+        assert(hd_rects(h, rects, 64) == 1 && rects[0] == 16 * S && rects[1] == 0 && rects[2] == (W - 16) * S && rects[3] == 16 * S);   /* round the ball, and no more */
+        g.qx = 31 * S; g.qy = 3 * S + 2;                            /* two pixels and a half from where the page has it */
+        hd_balls(h, &g, 1, NULL, 0, NULL);
+        hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+        assert(HDPX((30 + 4) * S + 1, (2 + 4) * S + 3) == OVER(COL(base[(2 + 4) * W + 34]), COL(40), 128));
+        assert(HDPX(29 * S + 1, (2 + 4) * S + 2) == COL(base[(2 + 4) * W + 29]) && HDPX(30 * S, 3 * S) == COL(base[3 * W + 30]));
+        assert(HDPX(37 * S + 1, (2 + 7) * S + 1) == COL(bpic[7 * BW + 5]));     /* its last row, half a pixel down */
+        g.qx = 29 * S; g.qy = 3 * S;                                /* and back: what it was over is the page again */
+        hd_balls(h, &g, 1, NULL, 0, NULL);
+        hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+        assert(!memcmp(found, px, sizeof found));
+
+        /* the game's rule for a ball under a ramp: its pixel is not drawn where the map has a covering colour */
+        cover[(2 + 4) * W + 32] = 150;
+        page[(2 + 4) * W + 32] = 150;                               /* the game draws the map's colour there */
+        g.lo = 100; g.hi = 160;
+        hd_balls(h, &g, 1, NULL, 0, cover);
+        hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+        assert(HDPX(32 * S + 1, (2 + 4) * S + 1) == COL(150) && HDPX(32 * S, (2 + 4) * S + 1) == COL(150));
+        assert(HDPX(33 * S + 1, (2 + 4) * S + 1) == COL(bpic[4 * BW + 5]));
+        hd_ball_counts(h, counts);
+        assert(counts[2] == 1 && !counts[1] && !counts[3]);
+        g.qx = 29 * S + 2;                                          /* half a pixel on: hidden by the page pixel it is over */
+        hd_balls(h, &g, 1, NULL, 0, cover);
+        hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+        assert(HDPX(32 * S + 3, (2 + 4) * S + 1) == COL(150) && HDPX(33 * S + 3, (2 + 4) * S + 1) == COL(bpic[4 * BW + 5]));
+        g.qx = 29 * S; g.lo = 150;                                  /* up to lo does not cover: there the ball is over what the page has */
+        hd_balls(h, &g, 1, NULL, 0, cover);
+        hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+        assert(HDPX(32 * S + 1, (2 + 4) * S + 1) == OVER(COL(150), COL(40), 128) && HDPX(32 * S, (2 + 4) * S + 1) == COL(bpic[4 * BW + 4]));
+        hd_ball_counts(h, counts);
+        assert(counts[1] == 1);                                     /* one pixel of it the page has otherwise */
+        cover[(2 + 4) * W + 32] = 0; g.lo = g.hi = 0;
+
+        /* the frame drawn last and the one before: the page says which it has */
+        memcpy(page, base, W * H);
+        BALL(28, 2);
+        hd_balls(h, &far, 1, &g, 1, NULL);
+        hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+        assert(!memcmp(found, px, sizeof found));
+        hd_balls(h, &g, 1, &far, 1, NULL);
+        hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+        assert(!memcmp(found, px, sizeof found));
+
+        /* a ball the page has not is not laid, unless the game drew it a moment ago: the page between two pictures */
+        memcpy(page, base, W * H);
+        hd_balls(h, &g, 1, NULL, 0, NULL);
+        hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+        OWN();
+        g.lay = 1;
+        hd_balls(h, &g, 1, NULL, 0, NULL);
+        hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+        assert(!memcmp(found, px, sizeof found));
+        for (int y = 0; y < BH / 2; y++) for (int x = 0; x < BW; x++)   /* half drawn: whole all the same */
+            if (bpic[y * BW + x]) page[(2 + y) * W + 28 + x] = bpic[y * BW + x];
+        hd_balls(h, &g, 1, NULL, 0, NULL);
+        hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+        assert(!memcmp(found, px, sizeof found));
+        far.lay = 1;                                                /* two told: both, and only those */
+        hd_balls(h, &g, 1, &far, 1, NULL);
+        hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+        assert(HDPX((12 + 4) * S, (19 + 4) * S + 1) == COL(bpic[4 * BW + 4]) && HDPX((28 + 4) * S, (2 + 4) * S + 1) == COL(bpic[4 * BW + 4]));
+        g.lay = 0;
+        hd_balls(h, &g, 1, &far, 1, NULL);
+        hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+        assert(HDPX((12 + 4) * S, (19 + 4) * S + 1) == COL(bpic[4 * BW + 4]) && HDPX((28 + 4) * S, (2 + 4) * S + 1) == COL(base[(2 + 4) * W + 32]));
+
+        /* off the page's edge: what is on it */
+        memcpy(page, base, W * H);
+        g.lay = 1; g.x = 0; g.y = 0; g.qx = -2 * S - 1; g.qy = -S;
+        hd_balls(h, &g, 1, NULL, 0, NULL);
+        hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+        assert(HDPX(S - 1, 2 * S + 1) == COL(bpic[4 * BW + 4]) && HDPX(5 * S, 2 * S) == COL(base[2 * W + 5]));
+
+        /* and without --fps again: the balls as the page has them */
+        memcpy(page, base, W * H);
+        BALL(28, 2);
+        hd_balls(h, NULL, -1, NULL, 0, NULL);
+        hd_draw(h, page, pal, 0, NULL, 0, &px, &w, &ht);
+        assert(!memcmp(found, px, sizeof found));
+    }
     hd_close(h);
+
+    /* --fps: where a ball is shown between two steps, and its HD place held while it wobbles */
+    assert(motion_between(1000, 1128, 0, 4000) == 1000 && motion_between(1000, 1128, 2000, 4000) == 1064);
+    assert(motion_between(1000, 1128, 4000, 4000) == 1128 && motion_between(1000, 1128, 9000, 4000) == 1128);
+    assert(motion_between(1000, 872, 1000, 4000) == 968 && motion_between(1000, 1128, 5, 0) == 1128);
+    assert(motion_settle(130, 4, 0, 0) == 4 && motion_settle(150, 4, 4, 1) == 4 && motion_settle(100, 4, 4, 1) == 4);
+    assert(motion_settle(165, 4, 4, 1) == 5 && motion_settle(96, 4, 4, 1) == 3 && motion_settle(-40, 4, 0, 0) == -1);
+    assert(motion_fps(240) == 70);                                  /* without --fps: the game's own */
     #undef HDPX
     #undef LPX
     #undef OVER

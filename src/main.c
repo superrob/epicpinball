@@ -38,7 +38,10 @@
  * them) turn those on in every run with a window, as their options do:
  *   --hd              a table's page at four times its size, in --cabinet and in the whole table
  *                     (F7): the HD pages tools/hd_tables.py builds of your copy, work/hd/
- *   --no-cabinet, --no-backbox, --no-hd, --no-dmd, --no-dmd-device, --no-ssf, --no-dof
+ *   --fps             with --hd: as many pictures a second as the display shows, not the game's
+ *                     70, the ball in each where it is at that moment (the game moves it three
+ *                     times a picture, finer than a pixel). --fps-rate N: that many instead
+ *   --no-cabinet, --no-backbox, --no-hd, --no-fps, --no-dmd, --no-dmd-device, --no-ssf, --no-dof
  *                     not this time, whatever [modes] says
  *   --feedback-log FILE  what a cabinet would feel, as a list: flippers, slings,
  *                     bumpers, launch, drain ... (docs/cabinet-feedback.md)
@@ -90,6 +93,7 @@
 #include "autostart.h"
 #include "backbox.h"
 #include "hd.h"
+#include "motion.h"
 #include "nudge.h"
 #include "ini.h"
 #include <setjmp.h>
@@ -146,11 +150,11 @@ void fatal(const char *fmt, ...)
 }
 
 /* [modes] in epicpinball.ini: what a run with a window turns on unless told not to */
-static const char *const k_modes[] = { "cabinet", "dmd", "dmd_device", "ssf", "dof", "backbox", "hd" };
-#define NMODES 7
+static const char *const k_modes[] = { "cabinet", "dmd", "dmd_device", "ssf", "dof", "backbox", "hd", "fps" };
+#define NMODES 8
 static int *mode_flag(int i)
 {
-    int *const f[NMODES] = { &g_opt.cabinet, &g_opt.dmd, &g_opt.dmd_device, &g_opt.ssf, &g_opt.dof, &g_opt.backbox, &g_opt.hd };
+    int *const f[NMODES] = { &g_opt.cabinet, &g_opt.dmd, &g_opt.dmd_device, &g_opt.ssf, &g_opt.dof, &g_opt.backbox, &g_opt.hd, &g_opt.fps };
     return f[i];
 }
 static int mode_no[NMODES], mode_ini[NMODES];
@@ -230,6 +234,12 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--score-window") && v) { g_opt.score_window = v; i++; }
         else if (!strcmp(a, "--backbox")) g_opt.backbox = 1;
         else if (!strcmp(a, "--hd")) g_opt.hd = 1;
+        else if (!strcmp(a, "--fps")) g_opt.fps = 1;
+        else if (!strcmp(a, "--fps-rate") && v) {
+            g_opt.fps_rate = atoi(v); i++;
+            if (g_opt.fps_rate < 70 || g_opt.fps_rate > 1000) { fprintf(stderr, "--fps-rate: pictures a second, 70 to 1000, not %s\n", v); return 2; }
+            g_opt.fps = 1;
+        }
         else if (!strcmp(a, "--backbox-display") && v) { g_opt.backbox_display = v; i++; }
         else if (!strcmp(a, "--present") && v) { sscanf(v, "%dx%d", &g_opt.present_w, &g_opt.present_h); i++; }
         else if (!strcmp(a, "--fullscreen")) g_opt.fullscreen = 1;
@@ -295,6 +305,11 @@ int main(int argc, char **argv)
     if (g_opt.ssf) { ssf_wanted(); watch_wanted(); }              /* SSF places sounds by what watch.c follows */
     if (g_opt.backbox) backbox_wanted();
     if (g_opt.hd && !g_opt.classic) hd_wanted();
+    if (g_opt.fps && (!g_opt.hd || g_opt.classic)) {    /* it is the HD ball that is laid between the game's pictures */
+        if (mode_ini[7]) mode_skip(7, "it needs --hd");
+        else { fprintf(stderr, "--fps needs --hd: the game's own 70 pictures a second\n"); g_opt.fps = 0; }
+    }
+    if (g_opt.fps) { motion_wanted(g_opt.fps_rate ? g_opt.fps_rate : FPS_DISPLAY); watch_wanted(); }   /* the balls' places are what watch.c follows */
     if (g_opt.table) { autostart_wanted(g_opt.table); autostart_arcade(g_opt.cabinet); watch_wanted(); }   /* the watcher says when its game runs */
     atexit(feedback_close);
     atexit(dmd_pipe_close);            /* fatal() does not come through host_shutdown */

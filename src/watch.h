@@ -36,6 +36,15 @@ typedef struct {
     uint16_t pull, pull_inc, pull_max, pull_shift, ctrl, space;
     uint16_t lane_off, lane_x, lane_y, over_pull;
     uint16_t scan_x, scan_y;         /* the ball the switch handler is looking at */
+    /* --fps (motion.c), from the map's `ball` line; ball_fn "" with none.
+     * The blitter the game draws a ball with and nothing else (AX, CX: its
+     * picture's corner on the page); the part of a pixel (of 128) each ball's x and y leave out (word
+     * arrays); the byte that says that ball is on the ramps (1); and the
+     * collision map's colours that cover a ball, by that: those over
+     * cover[layer][0], up to cover[layer][1] */
+    char ball_fn[24];
+    uint16_t frac_x, frac_y, ball_layer;
+    uint8_t cover[2][2];
     uint16_t x_min;                  /* where the game keeps a ball's x off the left edge (guard.c) */
     /* the lamps: the renderer (SI the list of lamp states it draws), the
      * blitter it hands each lamp's lit or unlit picture, the segment of those

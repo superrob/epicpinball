@@ -395,6 +395,89 @@ On Windows it builds and shows the same picture headless (under Wine); the
 Direct3D presenter's part (the changed parts uploaded, the CRT rows) has not
 been run yet, there or on a cabinet.
 
+## The display's frame rate
+
+```sh
+./epicpinball.sh --cabinet --hd --fps             # as many pictures a second as the display shows
+./epicpinball.sh --cabinet --hd --fps-rate 120    # or that many (70 to 1000)
+```
+
+The game draws 70 pictures a second, and with `--fps` it still does: its
+timer, its physics and its sound are untouched, and nothing is written into
+it. What changes is how often the host shows a picture, and where the ball
+is in each.
+
+**The ball's places are the game's own.** A table moves its balls three
+times for each picture it draws: the physics step runs off a timer of its
+own, 5.3, 5.3 and 3.6 ms apart, in step with the retrace (210 steps a
+second, measured). And it keeps each ball's place to 1/128 of a pixel: a
+running sum the step adds the speed to, of which the ball's x and y are the
+whole pixels. So nothing is made up between two pictures. `src/motion.c`
+reads each ball's place as the host draws, and `src/hd.c` lays the HD ball
+there, to an HD pixel (a quarter of the game's).
+
+- **Between two steps** the ball is shown on its way from the place it had
+  before the last step to the place it has now, over as long as the gap
+  between steps is at that point of the frame. It is never anywhere it has
+  not been, and one step (under 6 ms) behind the game. A ball that is put
+  somewhere (a new ball, a kick out of a hole) jumps there.
+- **At rest** its fraction of a pixel wobbles a little; the HD ball stays
+  where it is until the ball is a whole HD pixel from there.
+- **Under a ramp** the game leaves out the ball's pixels where its collision
+  map has a covering colour, a set of colours for each of the ball's two
+  layers. The host reads the same map and follows the same rule at the
+  place the ball is laid.
+- **Only a ball the game draws is shown.** The game draws each ball with a
+  routine nothing else uses, and not at all while a ball is out of sight (in
+  a hole). That call is what the host watches.
+
+**A side gain.** The game has two pages and draws each frame on the one it
+has just put on screen. For a moment that page still has the ball of two
+frames back, then none, then the new one a plane at a time. A VGA shows a
+new page only from the next retrace, so a monitor never showed this; the
+host's picture is video memory as it is, and without `--fps` a picture now
+and then catches the page in between. With `--fps` the ball is laid from the
+game's state, whole, whatever the page has at that moment.
+
+**What stays at 70:** the flippers (the game has three pictures of each),
+the lamps, the scoreboard, the DMD, the backbox and the reading of the
+pad. A picture between two of the game's is the playfield's HD picture and
+nothing else. On a display that shows 70 pictures a second or fewer, 70 are
+shown as ever, with the ball at its own place in each.
+
+**What it needs:**
+
+- `--hd` and the table's HD page. Enigma has none, so it shows the game's 70.
+- The table's map with a `ball` line: `tools/feedback_map.py` writes it
+  (`build-linux.sh` and `setup.sh` run that tool). A map from before has
+  none; the game says so (`[fps]`) and shows the ball where the page has it,
+  as without `--fps`.
+
+The pictures are paced by the clock at the display's rate, not locked to its
+retrace: the game runs on the same thread and has its own retrace to catch.
+A picture whose page and palette are as they were for the last one only has
+its balls laid again. And these pictures take at most a fifth of the game's
+time: one that took long (a slow GPU, or none) is followed by none for four
+times as long, so the game keeps its pace and fewer pictures are shown.
+`--trace` says how many were shown and how many left out.
+
+Measured in a window here (the whole table at twice its size, an RTX 4090,
+`--autoplay`, 9 seconds of play, `--fps-rate 240`): the game kept its pace
+with 240 pictures a second as with 70. On Linux it took 207 steps a second
+either way; the Windows build under Wine, through Direct3D, 210 either way.
+Some 150 pictures a second were shown between the game's 70. One of those
+took over a millisecond 51 times in 1,353 on Linux (1.9 ms at most) and 28
+times in 1,423 under Wine (1.2 ms). Without a GPU it does not hold: on SDL's
+software renderer every picture takes 4 to 5 ms, and the game took 145 steps
+a second with `--fps` against 206 without. `--trace` prints the steps a
+second when the table ends: about 210 is the game at its pace.
+
+`fps = 1` in `[modes]` turns it on in every run with a window (the settings
+tool has it); `--no-fps` leaves it out for a run. Not yet: the motion judged
+by eye; a cabinet (`--cabinet` with it has run headless and on SDL's dummy
+display, with a DMD, not on a screen); Windows itself (the Windows build's
+headless pictures are the Linux build's, and it ran in a window under Wine).
+
 ## The presenter
 
 ![The scrolling view, sharp-bilinear, with the blur beside it](screenshots/presenter.png)
@@ -536,6 +619,15 @@ and nowhere else, with the ball in play (the game's own picture is as it
 was) and with a ball waiting (the HD plunger is there before the game's).
 The self-test does the same on a page it makes up, with mixes, a lamp, a
 flipper, a plunger and balls, and checks what is reported as changed.
+
+`--fps` is checked on tables 1 and 9 with the same pages: the game is the
+same game (its sound, sample for sample); the picture is `--hd`'s but for
+the ball; and the game's balls are on the page where and as its blitter and
+its collision map say, which the host counts as it draws (`[fps]` in
+`--trace`). Headless, time is the emulated clock, so a shot's in-between
+place is the same every run. The self-test lays balls on its made-up page:
+at the place the page has one (the picture without `--fps`), a quarter of a
+pixel on, under a covering colour, half drawn, and off the page's edge.
 
 `--present WxH` sends every `--shot-at` frame through the presenter,
 offscreen, at that size (on Linux with SDL's software renderer), so all of the above runs headless — over RDP and in

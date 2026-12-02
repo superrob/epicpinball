@@ -305,11 +305,12 @@ static std::vector<Disp> displays()
 
 /* ---- the settings ----------------------------------------------------------------- */
 
-#define MODES 7
-static const char *const k_modes[MODES] = { "cabinet", "dmd", "dmd_device", "ssf", "dof", "backbox", "hd" };
+#define MODES 8
+static const char *const k_modes[MODES] = { "cabinet", "dmd", "dmd_device", "ssf", "dof", "backbox", "hd", "fps" };
 static const char *const k_mode_labels[MODES] = { "Cabinet (--cabinet)", "DMD window (--dmd)", "DMD device (--dmd-device)",
                                                   "SSF exciters (--ssf)", "DOF (--dof)", "Backbox screen (--backbox, in a cabinet)",
-                                                  "HD tables (--hd, in a cabinet and the whole table)" };
+                                                  "HD tables (--hd, in a cabinet and the whole table)",
+                                                  "Display's frame rate (--fps, with HD tables: the ball between the game's 70 pictures)" };
 static const char *const k_scales[5] = { "sharp", "smooth", "crt", "nearest", "integer" };
 static const char *const k_axes[6] = { "X", "Y", "Z", "RX", "RY", "RZ" };
 
@@ -654,16 +655,16 @@ static void page_modes()
     ImGui::SeparatorText("Every run with a window starts with");
     const bool helper[MODES] = { true, true, exists("dmd/build/epicpinball-dmd") || exists("dmd/build/epicpinball-dmd.exe"), true,
                                  exists("dof/build/epicpinball-dof") || exists("dof/build/epicpinball-dof.exe"), true,
-                                 exists("work/hd/table1.hd") };
+                                 exists("work/hd/table1.hd"), true };
     const char *why[MODES] = { nullptr, nullptr, "its helper is not built: " HELPER_BUILD("dmd") " (docs/dmd.md)", nullptr,
                                "its helper is not built: " HELPER_BUILD("dof") " (docs/cabinet-feedback.md)", nullptr,
-                               "no HD pages yet: tools/hd_tables.py builds them (docs/remaster.md)" };
+                               "no HD pages yet: tools/hd_tables.py builds them (docs/remaster.md)", nullptr };
     for (int i = 0; i < MODES; i++) {
         bool on = g_s.mode[i];
         if (ImGui::Checkbox(k_mode_labels[i], &on)) g_s.mode[i] = on;
         if (!helper[i]) { ImGui::SameLine(); ImGui::TextColored({ 1, 0.6f, 0.2f, 1 }, "%s", why[i]); }
     }
-    ImGui::TextDisabled("For one run without one: --no-cabinet, --no-dmd, --no-dmd-device, --no-ssf, --no-dof, --no-backbox, --no-hd");
+    ImGui::TextDisabled("For one run without one: --no-cabinet, --no-dmd, --no-dmd-device, --no-ssf, --no-dof, --no-backbox, --no-hd, --no-fps");
 
     ImGui::SeparatorText("Picture");
     ImGui::SetNextItemWidth(200);

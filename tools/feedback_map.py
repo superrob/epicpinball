@@ -14,7 +14,9 @@ by the EXE's size and hash. Like everything else under work/ the maps are
 generated from your copy and never committed: no address is in this file.
 
 Every anchor must be found exactly once in all thirteen, or it says which
-was not and writes nothing. A hooked function must still begin with
+was not and writes nothing. One part is a table's to have or not: how its
+ball is drawn (the map's `ball` line, for --fps). Enigma has none: its
+covering colours are variables, not constants, and it has no HD page. A hooked function must still begin with
 RECOMP_ENTER, the runtime's only way to see it called: a generator that
 leaves that out fails here instead of going quiet in a cabinet.
 
@@ -754,6 +756,54 @@ def collision_map(f, v):
     return num(g.group(1))
 
 
+def ball_picture(f, v):
+    """How a ball is drawn, for the pictures between the game's own (--fps,
+    src/motion.c). None where the table has no such routine (Enigma).
+
+    The step adds a ball's speed to a running sum and moves the ball by the
+    sum's whole pixels (a pixel is 128): the sum is the part of a pixel the
+    ball's x, y leave out. Each frame the main loop has one routine make the
+    ball's picture where it is (the scanned x, y: the picture's corner): a
+    copy of the ball, with each pixel the collision map has a covering colour
+    under (over `lo`, up to `hi`: a ramp over the ball) that colour instead.
+    Which colours cover depends on the ball's layer (the byte the routine
+    asks: 1 on the ramps). That picture it then hands to a blitter nothing
+    else uses (AX, CX the corner) -- unless the ball is not to be seen (in a
+    hole), and then it does not. The blitter is what the runtime watches: a
+    ball it is called for is a ball on the page.
+    -> (blitter, sum of x, sum of y, layer byte, lo, hi, lo on the ramps, hi)"""
+    sums = re.findall(rf'mov ax, word ds:\[di\+{N}\]\nadd word ds:\[di\+{N}\], ax\nmov ax, word ds:\[di\+0x\2\]\n'
+                      rf'cmp ax, 0x0\njl {A}\nshr ax, {N}\n', f[v['step_fn']][0])
+    if len(sums) != 2 or [num(a) for a, _, _ in sums] != [v['vx'], v['vy']] or any(num(sh) != 7 for _, _, sh in sums):
+        raise Missing('the part of a pixel a ball is at')
+    hits = []
+    for name, (text, entered) in f.items():
+        for m in re.finditer(rf'mov ax, word ds:\[0x{v["scan_y"]:X}\]\nmov di, word ds:\[0x{v["scan_x"]:X}\]\nmov cx, 0x14\nmul cx\n'
+                             rf'add ax, word ds:\[0x{v["map"]:X}\]\nmov es, ax\n(?:.*\n){{0,8}}?'
+                             rf'mov bl, {N}\nmov bh, {N}\ncmp byte ds:\[{N}\], 0x1\njne {A}\nmov bl, {N}\nmov bh, {N}\n'
+                             rf'inc dx\ncmp dx, {A}\nja {A}\npush cx\npush di\nmov al, byte es:\[di\]\ncmp al, bl\njbe {A}\n'
+                             rf'(?:cmp al, {N}\njbe {A}\n)?cmp al, bh\njbe {A}\n', text):
+            hits.append((m, name, entered))
+    if not hits:
+        return None
+    if len(hits) != 1:
+        raise Missing(f"a ball's picture: found {len(hits)} times, not once")
+    m, name, _ = hits[0]
+    blit = re.findall(rf'mov bx, ds\nlea si, word ds:\[{A}\]\nmov ax, word ds:\[0x{v["scan_x"]:X}\]\n'
+                      rf'mov cx, word ds:\[0x{v["scan_y"]:X}\]\ncall (ep\d+_[0-9A-F]+)\n', f[name][0])
+    if len(blit) != 1:
+        raise Missing(f"the blitter of a ball's picture: found {len(blit)} times, not once")
+    name = blit[0]
+    if sum(text.count(f'call {name}\n') for text, _ in f.values()) != 1:
+        raise Missing(f'{name}: not only the ball is drawn by it')
+    if not f[name][1]:
+        raise Missing(f'{name} has no RECOMP_ENTER, so its calls cannot be seen')
+    lo, hi, layer, lo2, hi2 = (num(m.group(i)) for i in range(1, 6))
+    if m.group(6):                               # table 2: nothing at or under this covers, whatever the layer
+        lo, lo2 = max(lo, num(m.group(6))), max(lo2, num(m.group(6)))
+    return name, num(sums[0][1]), num(sums[1][1]), layer, lo, hi, lo2, hi2
+
+
 def plunger(f, v):
     m, main = find(f, 'plunger keys',
                    rf'cmp byte ds:\[{N}\], 0x1\n{GO}cmp byte cs:\[{N}\], 0x1\n{GO}'
@@ -1081,6 +1131,7 @@ def scan(img):
     balls_lost(f, v)
     art_seg = collision_map(f, v)
     switches(f, v)
+    ball = ball_picture(f, v)
     effects(f, v)
     sound_driver(v)
 
@@ -1112,7 +1163,7 @@ def scan(img):
     v['sling_line'] = sling_line(regions, v['sling_y']) if band else MAP_H
     del v['sling_y']
     return dict(file=file, size=size, fnv=fnv, values=v, band=band, regions=regions,
-                bumpers=bumpers(regions, v['sling_line']), own=own)
+                bumpers=bumpers(regions, v['sling_line']), own=own, ball=ball)
 
 
 def text_of(img, r):
@@ -1123,6 +1174,8 @@ def text_of(img, r):
         out.append(f'{k} {x}' if k.endswith('_fn') else f'{k} {x:X}')
     out += [f'bumper {x} {y} {slot}' for x, y, slot in r['bumpers']]       # left to right: bumper_1 on
     out.append('board ' + ' '.join(f'{e:X}' for e in BOARD_EFFECTS + BOARD_MORE.get(img, [])))
+    if r['ball']:                                # optional: only --fps asks for it
+        out.append('ball ' + r['ball'][0] + ''.join(f' {x:X}' for x in r['ball'][1:]))
     own = r['own']
     if own:
         layer, on_layer, tilted = own['gate']

@@ -36,6 +36,7 @@
 #include "hud.h"
 #include "backbox.h"
 #include "hd.h"
+#include "motion.h"
 #include <ctype.h>
 #ifdef _WIN32
 #include <windows.h>
@@ -1112,6 +1113,22 @@ static void window_open(void)
     if (!g_opt.mute) wave_open();
 }
 
+/* How many pictures a second the playfield's display shows; 0 if it does not say */
+static int display_hz(void)
+{
+    static int hz;
+    static uint64_t asked;
+    if (asked && host_us() - asked < 2000000) return hz;
+    asked = host_us();
+    MONITORINFOEXA mi;
+    DEVMODEA dm;
+    memset(&mi, 0, sizeof mi); mi.cbSize = sizeof mi;
+    memset(&dm, 0, sizeof dm); dm.dmSize = sizeof dm;
+    hz = GetMonitorInfoA(MonitorFromWindow(wnd, MONITOR_DEFAULTTONEAREST), (MONITORINFO *)&mi)
+         && EnumDisplaySettingsA(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm) && dm.dmDisplayFrequency > 1 ? (int)dm.dmDisplayFrequency : 0;
+    return hz;
+}
+
 /* In a cabinet either window may have the keys */
 static int window_front(void)
 {
@@ -1507,11 +1524,20 @@ static void cabinet_event(const SDL_WindowEvent *e)
         board.dirty = 1;
 }
 
+/* The playfield's picture into its window */
+static void paint(void)
+{
+    Present v = playfield_how();
+    int w, h;
+    const uint32_t *px = view(&w, &h, &v, 1);
+    present_window(wnd, px, w, h, frame_aspect, &v);
+}
+
 /* Both windows; the scoreboard only when there is something new in it */
 static void cabinet_present(void)
 {
     uint64_t t0 = host_us();
-    { Present v = playfield_how(); int w, h; const uint32_t *px = view(&w, &h, &v, 1); present_window(wnd, px, w, h, frame_aspect, &v); }
+    paint();
     uint64_t t1 = host_us(), t2 = t1;
     Present how = S;
     how.rot = how.bars = how.stretch = 0;            /* upright, black round it */
@@ -1601,6 +1627,19 @@ static void ssf_report_device(int opened)
     fprintf(stderr, "[ssf] sound out: 7.1 to the default device\n");
 }
 
+/* How many pictures a second the playfield's display shows; 0 if it does not say */
+static int display_hz(void)
+{
+    static int hz;
+    static uint64_t asked;
+    if (asked && host_us() - asked < 2000000) return hz;
+    asked = host_us();
+    SDL_DisplayMode m;
+    const int d = SDL_GetWindowDisplayIndex(wnd);
+    hz = d >= 0 && SDL_GetCurrentDisplayMode(d, &m) == 0 ? m.refresh_rate : 0;
+    return hz;
+}
+
 static int window_front(void)
 {
     return g_opt.cabinet ? SDL_GetKeyboardFocus() != NULL : (SDL_GetWindowFlags(wnd) & SDL_WINDOW_INPUT_FOCUS) != 0;
@@ -1643,11 +1682,8 @@ static void window_frame(void)
     compose_hud();
     if (g_opt.cabinet) cabinet_present();
     else {
-        Present v = playfield_how();
-        int w, h;
         const uint64_t t0 = host_us();
-        const uint32_t *px = view(&w, &h, &v, 1);
-        present_window(wnd, px, w, h, frame_aspect, &v);
+        paint();
         if (host_us() - t0 > 1000)
             trace("[present] slow at %llu ms: the picture %u us\n", (unsigned long long)(emu_us() / 1000), (unsigned)(host_us() - t0));
         if (board.wnd && (dmd_new || board.dirty)) {
@@ -1805,6 +1841,32 @@ void host_init(void)
     window_open();
 }
 
+static unsigned long shown_between;  /* --fps: pictures shown between the game's */
+static unsigned long left_out;       /* and those left out: the last one took too long */
+static uint64_t between_from;        /* none before this (host_us) */
+
+/* --fps: a picture between two of the game's 70. Only the playfield, and
+ * only its HD picture: the page as it is now and the balls where they are
+ * now. The messages, the scoreboard, the DMD, the backbox and the pad are
+ * every whole frame's, 70 times a second as ever. */
+static void window_between(void)
+{
+    const uint64_t t0 = host_us();
+    if (t0 < between_from) { left_out++; return; }
+    const int hide = (dmd_on() || g_opt.cabinet) && !holding;      /* the messages off the playfield, as compose_view has them */
+    if (hide) dmd_hide(dmd_showing() ? DMD_HIDE_ALL : DMD_HIDE_LISTED);
+    const int up = hd_frame(frame, fw, fh, !g_opt.cabinet, S.look);
+    if (hide) dmd_hide(0);
+    if (!up) return;                                   /* its table has gone: the next whole frame says what is up */
+    paint();
+    shown_between++;
+    /* The game runs on this thread and has a retrace to catch: these pictures may take a fifth of its time and no
+     * more. One that took long (a slow GPU, no GPU) is followed by none for four times as long. */
+    between_from = host_us() + 4 * (host_us() - t0);
+    if (host_us() - t0 > 1000)
+        trace("[present] slow at %llu ms: a picture between %u us\n", (unsigned long long)(emu_us() / 1000), (unsigned)(host_us() - t0));
+}
+
 void host_frame(void)
 {
     static uint64_t last_present;
@@ -1847,7 +1909,16 @@ void host_frame(void)
         static uint64_t last_bb;
         if (now - last_bb >= (uint64_t)(PIT_HZ / 70)) { last_bb = now; backbox_tick(); }
     }
-    if (now - last_present < (uint64_t)(PIT_HZ / 70)) return;
+    /* --fps: while a table's HD picture is up, as many pictures as the display shows. Every 1/hz of a second
+     * one is due: a whole frame if the last was 1/70 ago (to the nearest of them), else one between */
+    const int hz = wnd && hd_view ? motion_fps(display_hz()) : 70;
+    if (hz > 70) {
+        static uint64_t last_any;
+        const uint64_t per = (uint64_t)(PIT_HZ / hz);
+        if (now - last_any < per) return;
+        last_any = now - last_any < 2 * per ? last_any + per : now;   /* evenly: not each one late by what the last took */
+        if (now - last_present + per / 2 < (uint64_t)(PIT_HZ / 70)) { window_between(); return; }
+    } else if (now - last_present < (uint64_t)(PIT_HZ / 70)) return;
     if (!wnd) {
         static int shots = -1;                     /* EPIC_DMD_SHOTS (testing, dmd.c): its pictures too */
         if (shots < 0) shots = getenv("EPIC_DMD_SHOTS") != NULL;
@@ -1945,6 +2016,7 @@ void host_snapshot(const char *path)
 
 void host_shutdown(void)
 {
+    if (shown_between) trace("[fps] %lu pictures shown between the game's, %lu left out for the time the last took\n", shown_between, left_out);
     feedback_close();
     dof_close();
     dmd_pipe_close();

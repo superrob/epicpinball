@@ -55,7 +55,8 @@ conformance harness passes 154/154 on Linux.**
 | Between games with `--cabinet --table N`: initials on the DMD, Start plays again | ✅ on a real cabinet's DMD (Windows); headless on table 1 and in an offscreen window |
 | A 128x32 DMD (`--dmd` in a window, `--dmd-device` on a real DMD through libdmdutil; Linux and Windows) | ✅ on a real cabinet with a ZeDMD, on table 1; all 13 tables headless; `--dmd-device` on Windows: every table on a cabinet's ZeDMD on `--autoplay`, and high-score initials entered on it |
 | The settings tool, `epicpinball-config` (Linux and Windows) | ✅ on a real cabinet (Linux); on Windows: on a cabinet, its pages drawn and the Pinscape Pico read live; its import, *+ press*, calibration and speaker test not yet |
-| **Conformance** ([docs](docs/conformance.md)) | **185/185** on Linux (Windows skips the 11 cabinet and 8 backbox checks, and has not run the 10 feedback or the 10 HD ones) |
+| The display's frame rate, `--fps` with `--hd`: the ball where it is in each picture (Linux and Windows) | headless on tables 1 and 9 (the same game, the picture `--hd`'s but for the ball), the ball's drawing checked against the page on all 12 tables; in a window at 240 pictures a second on Linux and, for the Windows build, under Wine, where the game kept its pace; the motion judged good by eye on a 240 Hz desktop screen, not yet on a cabinet |
+| **Conformance** ([docs](docs/conformance.md)) | **193/193** on Linux (Windows skips the 11 cabinet and 8 backbox checks, and has not run the 10 feedback or the 18 HD ones) |
 
 Everything marked ✅ was seen working in scripted headless runs, which the
 conformance harness repeats. The sound was checked by measurement — a stereo
@@ -102,6 +103,12 @@ off with `--classic`. Details in [docs/remaster.md](docs/remaster.md).
   is drawn where the sensor is, with a ball waiting or not, and all the way
   down its window at a full pull (the launch is as strong as before).
   [How](docs/remaster.md#hd-tables).
+- **The display's frame rate** (`--fps`, with `--hd`, optional): as many
+  pictures a second as your display shows, with the ball in each where it is
+  at that moment. The game still draws 70 and is not touched, but it moves
+  its balls three times a picture and finer than a pixel; the HD ball is
+  laid at those places, one physics step (under 6 ms) behind.
+  [How](docs/remaster.md#the-displays-frame-rate).
 - **Straight to a table** (`--table N`): table N with a one-player game, in
   half a second, for a frontend; quitting the table quits the program, with
   PINBALL saving the high scores as it always does. In a cabinet it plays as
@@ -258,6 +265,7 @@ actions ([docs](docs/cabinet-feedback.md#keys-and-buttons)).
 | `--backbox` | with `--cabinet`: a backbox screen, each table's own art and the title, flashing with the table's events ([docs](docs/remaster.md#the-backbox)) |
 | `--backbox-display N` | with `--backbox`: its display (default: the first that is not the playfield's) |
 | `--hd` | a table's page at four times its size, in `--cabinet` and the whole table: build the pages first, `tools/hd_tables.py` ([docs](docs/remaster.md#hd-tables)) |
+| `--fps`, `--fps-rate N` | with `--hd`: as many pictures a second as the display shows (or N), the ball in each where it is at that moment ([docs](docs/remaster.md#the-displays-frame-rate)) |
 | `--setup` | SETUP.EXE, the game's own sound-card menu, in a window: what it saves goes to the save folder |
 | `--table N` | straight to table N (1-13) and a one-player game; quitting it quits the program; with `--cabinet`, initials on the DMD and Start for the next game ([docs](docs/table.md)) |
 | `--ssf` | 7.1 for a cabinet with exciters: the board's sounds on the side (top) and rear (bottom) pairs; `[ssf]` in `epicpinball.ini` sets their volumes ([docs](docs/ssf.md)) |
@@ -265,7 +273,7 @@ actions ([docs](docs/cabinet-feedback.md#keys-and-buttons)).
 | `--dmd` | a 128x32 DMD in a window of its own; in a cabinet, in place of the scoreboard window ([docs](docs/dmd.md)) |
 | `--dmd-device` | the DMD on a real one, any libdmdutil drives (ZeDMD, Pixelcade, PinDMD3, ...; tested with a ZeDMD; PIN2DMD is left out of this build): build `dmd/build.sh` (Windows: `dmd\build.ps1`) first; settings in `saves/dmd/DMDUtil.ini` |
 | `--dof` | DOF events through libdof: build `dof/build.sh` (Windows: `dof\build.ps1`) first; rows in VPinball's DOF files or `saves/directoutputconfig/`; no output limits ([docs](docs/cabinet-feedback.md)) |
-| `--no-cabinet`, `--no-backbox`, `--no-hd`, `--no-dmd`, `--no-dmd-device`, `--no-ssf`, `--no-dof` | leave a mode out this run that `[modes]` in `epicpinball.ini` turns on (the settings tool sets it; [docs](docs/config.md)) |
+| `--no-cabinet`, `--no-backbox`, `--no-hd`, `--no-fps`, `--no-dmd`, `--no-dmd-device`, `--no-ssf`, `--no-dof` | leave a mode out this run that `[modes]` in `epicpinball.ini` turns on (the settings tool sets it; [docs](docs/config.md)) |
 | `--joysticks` | list joysticks, their live axes and buttons pressed, to set up `[plunger]`, `[nudge]` and `[buttons]` in `saves/controller.ini`; the settings tool does it with pictures. On Windows a board may have another name, and its axes are X Y Z RX RY RZ then the sliders |
 | `--feedback-log FILE`, `--plunger-trace "ms:percent,..."`, `--nudge-trace "ms:x,y,..."`, `--nudge-velocity` | testing: what a cabinet would feel; a scripted plunger sensor; a scripted accelerometer, or with `--nudge-velocity` its velocity |
 | `--autoplay`, `--switch-log FILE` | testing: a player that flips at a ball coming down, launches, and starts game after game (with `--table`); each switch colour the ball is handled on and where, and each effect the table plays ([docs](docs/cabinet-feedback.md#finding-a-tables-features)) |

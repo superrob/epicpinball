@@ -27,6 +27,7 @@
  */
 #include "watch.h"
 #include "nudge.h"
+#include "motion.h"
 #include "feedback.h"
 #include "plunger.h"
 #include <ctype.h>
@@ -284,6 +285,15 @@ int watch_map_parse(const char *text, WatchMap *m, const char **why)
             }
             m->msg[m->nmsgs].at = (uint16_t)a;              /* field by field: the padding stays 0 */
             m->msg[m->nmsgs++].event = e;
+        } else if (!strncmp(line, "ball ", 5)) {           /* --fps: how a ball is drawn (optional) */
+            unsigned fx, fy, c[4];
+            if (sscanf(line, "ball %23s %x %x %x %x %x %x %x", m->ball_fn, &fx, &fy, &a, &c[0], &c[1], &c[2], &c[3]) != 8
+                || !fx || fx > 0xFFF0 || !fy || fy > 0xFFF0 || !a || a > 0xFFFF
+                || c[0] > c[1] || c[1] > 0xFF || c[2] > c[3] || c[3] > 0xFF) {
+                *why = "a bad ball line"; return 0;
+            }
+            m->frac_x = (uint16_t)fx; m->frac_y = (uint16_t)fy; m->ball_layer = (uint16_t)a;
+            for (int i = 0; i < 4; i++) m->cover[i / 2][i % 2] = (uint8_t)c[i];
         } else if (!strncmp(line, "board ", 6)) {          /* SSF: the board's effect slots, hex */
             for (const char *p = line + 6; *p; ) {
                 char *e;
@@ -762,7 +772,12 @@ void watch_enter(CPU *cpu, const char *fn)
         /* an effect the table plays: its slot and pan, the first ball's place */
         switch_log("%.0f %s fx%02X %d %d %d\n", now_ms(), M.name, cpu->al, cpu->ah >> 4,
                    rd16(DS + M.x), rd16(DS + M.y));
+    if (*M.ball_fn && !strcmp(fn, M.ball_fn)) {             /* a ball is drawn on the page: AX, CX where */
+        motion_drawn(&M, g_cpu.mem + DS, (int16_t)cpu->ax, (int16_t)cpu->cx);
+        return;
+    }
     if (!strcmp(fn, M.step_fn)) {
+        motion_step(&M, g_cpu.mem + DS);                   /* --fps: where each ball is before it */
         if (!sound()) return;
         nudge_step(&M, g_cpu.mem + DS);          /* a shove of the cabinet, as this step begins */
         stepped();

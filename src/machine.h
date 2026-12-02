@@ -60,6 +60,8 @@ typedef struct {
     int backbox;              /* --backbox: with --cabinet, a backbox screen: the table's art, flashing */
     const char *backbox_display;   /* --backbox-display N: its display */
     int hd;                   /* --hd: a table's page at four times its size, from work/hd/ (tools/hd_tables.py) */
+    int fps;                  /* --fps: with --hd, as many pictures a second as the display shows, the balls where they are in each (motion.c) */
+    int fps_rate;             /* --fps-rate N: that many instead */
     int shot_pages;           /* --shot-pages: with each --shot-at, NAME-page.bmp, the table's page as its own bytes */
 } Options;
 extern Options g_opt;

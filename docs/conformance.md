@@ -5,7 +5,7 @@ py tools/conformance.py            # needs your game data in original/ and a bui
 py tools/conformance.py --update   # record the current count as the new baseline
 ```
 
-Current figure (2026-12-01, Linux): **185/185.** The whole run takes under two minutes:
+Current figure (2026-12-01, Linux): **193/193.** The whole run takes under two minutes:
 headless time is deterministic and runs far faster than real time
 ([architecture](architecture.md#time)). Frames, audio and logs of the last run
 stay in `work/conformance/` to explain any FAIL.
@@ -14,10 +14,10 @@ It runs `build\Release\epicpinball.exe` on Windows and `build-linux/epicpinball`
 on Linux (`python3 tools/conformance.py`), or whatever `EPIC_EXE` names. The
 two builds' frames matched bit for bit when last compared (2026-10-22): the
 lifted C and the machine are the same code under either compiler. The 11 cabinet checks and the 8 backbox
-checks are Linux only; Windows prints them as skipped and does not count them against the baseline. The 6
+checks are Linux only; Windows prints them as skipped and does not count them against the baseline. The 18
 HD checks need numpy and Pillow for `tools/hd_tables.py` and are skipped the same way without them. The
 feedback checks are written for both but have only been run on Linux, so the
-baseline of 185 is unproven on Windows. They need `work/feedback`, which the
+baseline of 193 is unproven on Windows. They need `work/feedback`, which the
 harness makes first (`tools/feedback_map.py`).
 
 ## What it checks, and why that is the ground truth
@@ -67,6 +67,11 @@ GAME, then SPACE to start, the plunger every few seconds, and both flippers.
 | hd: a cabinet's plunger at rest changes no pixel of it | with a scripted sensor at rest (`--plunger-trace`), a shot with or without `--hd` is not the one without the sensor |
 | hd: a cabinet's plunger pulled with the ball in play: the game's picture is as it was, the HD plunger is pulled back, and nothing else differs | the game's own shot changed (it should not move its plunger: no ball waits); or the `--hd` shot is the game's in the plunger's window (the HD plunger did not follow the sensor), or differs from it anywhere else |
 | hd: pulled with a ball waiting: the HD plunger is there before the game's, and nothing else differs | 60 ms into the pull the `--hd` shot is the game's in the plunger's window, or differs outside it; or the game's own plunger never moved, so no ball was waiting and this tested nothing |
+| fps: table 1, 9: the game is the same game with it | with `--fps` the run's sound is not, sample for sample, the `--hd` run's: something reached the game |
+| fps: table 1, 9: the picture is --hd's but for the ball, which is elsewhere in some frames | a shot differs from `--hd`'s over more than 140 HD pixels each way (a ball and how far it goes in a frame), or fewer than five shots differ at all |
+| fps: table 1, 9: the game's balls are on the page where and as its blitter and collision map say | of the balls' pixels the host expected on the page, a tenth or more were otherwise: the place, the picture or the covering colours are wrong |
+| fps: every table's map but Enigma's says how its ball is drawn | `tools/feedback_map.py` wrote a map without a `ball` line, or Enigma's with one |
+| fps: without --hd it says so, and the picture is the game's own | `--fps` alone stopped the game, said nothing, or changed the picture's size |
 | hd: a damaged HD page is refused, and the game shows its own picture | a file that is not an HD page was shown, or stopped the game |
 | determinism: two runs, identical frames | the same script twice gave different frames — time leaked into the run |
 

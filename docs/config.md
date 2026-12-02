@@ -28,9 +28,10 @@ window next comes to the front, and the modes when it next starts.
 ## Pages
 
 **Modes and picture.** The modes every run with a window starts with:
-cabinet, the DMD window, the DMD device, SSF, DOF, the backbox and HD
-tables, as if `--cabinet`, `--dmd`, `--dmd-device`, `--ssf`, `--dof`,
-`--backbox` and `--hd` were given (`[modes]` in `epicpinball.ini`). A
+cabinet, the DMD window, the DMD device, SSF, DOF, the backbox, HD tables
+and the display's frame rate, as if `--cabinet`, `--dmd`, `--dmd-device`,
+`--ssf`, `--dof`, `--backbox`, `--hd` and `--fps` were given (`[modes]` in
+`epicpinball.ini`). A
 helper that is not built is pointed out, and so are HD pages that are not
 (`tools/hd_tables.py` builds them).
 `--no-cabinet` and the others leave one out for a run. Also scaling,

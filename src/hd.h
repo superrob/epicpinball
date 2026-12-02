@@ -47,3 +47,22 @@ void hd_draw(Hd *h, const uint8_t *page, const uint8_t *pal, int vivid, const ui
              const uint32_t **px, int *w, int *ht);
 int  hd_rects(Hd *h, int *rects, int max);    /* hd_changed, of this one */
 void hd_pull(Hd *h, int pos);                 /* hd_plunger, of this one: before hd_draw */
+
+/* --fps (motion.c): a ball the game drew, and where to lay its HD picture.
+ * x, y: its picture's corner on the page, as the game has it. qx, qy: that
+ * corner now, in HD pixels. A pixel of it is hidden where the cover map's
+ * byte is over lo, up to hi (the game's rule for a ball under a ramp). lay:
+ * lay it whatever the page has (the game drew it a moment ago, and the page
+ * may be between two pictures). */
+typedef struct { int x, y, qx, qy; uint8_t lo, hi, lay; } HdBall;
+
+/* Before hd_draw: the balls of the frame the game drew last (a) and of the
+ * one before (b) -- the page says which it has -- and the cover map (the
+ * page's size, or NULL). The page's own balls are left out of the picture
+ * and the ones marked `lay` laid; with none marked, those the page has. na
+ * < 0: off, the balls are found on the page and shown where it has them. */
+void hd_balls(Hd *h, const HdBall *a, int na, const HdBall *b, int nb, const uint8_t *cover);
+/* Since it was opened, of the balls given: pixels of theirs the page had as
+ * told, and had otherwise; covered pixels where the page has the cover
+ * map's own colour, and where not */
+void hd_ball_counts(const Hd *h, unsigned long counts[4]);

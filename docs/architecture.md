@@ -114,7 +114,10 @@ ticks, delivers the timer interrupts that fell due (rendering audio up to each
 one), then keyboard and Sound Blaster IRQs, and gives the host a frame.
 
 The tables lock their timer to the display: the timer ISR waits for vertical
-retrace on port `3DAh` before reprogramming the PIT. Inside an ISR no tick runs
+retrace on port `3DAh` before reprogramming the PIT. That timer runs the
+physics step three times a frame (5.3, 5.3 and 3.6 ms apart: 210 a second),
+which is what `--fps` shows the ball by
+([remaster](remaster.md#the-displays-frame-rate)). Inside an ISR no tick runs
 — so in deterministic (headless) time nothing would ever advance and the wait
 would spin forever. Each read of `3DAh` therefore costs a microsecond of
 emulated time, as an ISA read does on the real bus.

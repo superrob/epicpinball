@@ -35,6 +35,13 @@
   `tools/backbox_art.py` draws table 1's (each table's own figure and
   lettering); until then they show the cut, and table 8's is little more
   than its marble.
+- **The display's frame rate** (`--fps`), from here:
+  - looked at on a cabinet and on Windows' Direct3D presenter; whether the
+    ball one step behind the flippers is felt;
+  - the flippers, which stay at the game's three pictures each, 70 times a
+    second;
+  - the pictures locked to the display's retrace, which needs the game off
+    the thread that draws;
 - **HD tables** (`--hd`), from here:
   - the HD plunger with a real cabinet's sensor (scripted so far), and
     without `--hd`: there the plunger is still the game's, which follows a

@@ -7,6 +7,25 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **The display's frame rate** (`--fps`, `--fps-rate N`; `fps` in `[modes]`;
+  with `--hd`; optional): the host shows as many pictures a second as the
+  display does, and in each the HD ball is where the ball is at that moment.
+  The game is not touched and still draws 70: but its physics step runs
+  three times a picture (210 a second) and keeps each ball to 1/128 of a
+  pixel, so the places are its own. `src/motion.c` reads them and shows the
+  ball on its way from the place before the last step to the place after
+  it, one step (under 6 ms) behind; `src/hd.c` leaves the page's own ball
+  out and lays the HD one there, less the pixels the game's rule hides
+  under a ramp (the collision map's covering colours, by the ball's layer).
+  Only a ball the game draws is shown: `tools/feedback_map.py` finds the
+  blitter it draws a ball with, the fractions and the covering colours, and
+  writes them as a `ball` line in each table's map (twelve tables; maps made
+  before need making again). The page between two of the game's pictures,
+  with the ball wiped or half drawn, no longer shows. A picture between two
+  of the game's is the playfield's alone (the scoreboard, the DMD, the
+  backbox and the pad stay at 70), and these take at most a fifth of the
+  game's time. The settings tool has the mode. Eight conformance checks and
+  a self-test. Not yet: judged by eye, on a cabinet, on Windows itself.
 - **HD tables** (`--hd`; `hd` in `[modes]`; optional): a table's page at
   four times its size, 1280 pixels across, in `--cabinet`'s playfield and in
   the whole table. `tools/hd_tables.py` builds `work/hd/table1.hd` ..
