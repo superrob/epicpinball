@@ -138,7 +138,8 @@ and cannot press it.
 ```
 
 A third window, filling the backbox's display (by default the first that is
-not the playfield's; `--backbox-display N` or `backbox_display`). It shows:
+neither the playfield's nor the DMD's; `--backbox-display N` or
+`backbox_display`). It shows:
 
 - **In PINBALL's menus:** the Epic Pinball title, the band at the top of the
   main menu, taken the first time that menu is up. Black before (the intro).
@@ -196,7 +197,8 @@ feedback map, `tools/feedback_map.py`, has to be there; the demo's never):
 
 The scoreboard (or DMD) window goes on top of it, at the backbox's foot as a
 DMD under a backglass, unless it has been placed. In a three-screen cabinet
-place it on its own display as before. On Wayland (`SDL_VIDEODRIVER=wayland`)
+with a DMD monitor, `--dmd-display N` (`[cabinet] dmd_display`) has the DMD
+fill that display instead; a scoreboard is still placed by hand. On Wayland (`SDL_VIDEODRIVER=wayland`)
 the scoreboard cannot be placed: it opens where the compositor puts it.
 
 With one display there is no backbox, and a line says so. A headless run's
@@ -481,7 +483,7 @@ a second with `--fps` against 206 without. `--trace` prints the steps a
 second when the table ends: about 210 is the game at its pace.
 
 `fps = 1` in `[modes]` turns it on in every run with a window (the settings
-tool has it); `--no-fps` leaves it out for a run. The motion has been judged
+tool calls it *Motion interpolation*); `--no-fps` leaves it out for a run. The motion has been judged
 by eye on a 240 Hz desktop screen, and looks right; so it does on a real
 cabinet (Linux, KDE on Wayland, an RTX 2080, the playfield 2560x1440 at
 180 Hz, table 1, with the backbox and a ZeDMD), where a picture between
@@ -564,7 +566,10 @@ hd = 0                ; --hd: HD tables, where tools/hd_tables.py has built them
 `--no-cabinet`, `--no-dmd`, `--no-dmd-device`, `--no-ssf` and `--no-dof` leave
 one out for a run. A mode from the file that cannot run (a helper that is not
 built, `--cabinet` with `--window`) is left out with a line saying why; the
-game still starts.
+game still starts. `dmd_device`, `ssf`, `dof` and `backbox` are a cabinet's:
+from the file they start only with `cabinet = 1` (or `--cabinet`), so the
+settings tool's Desktop can keep them for its Cabinet. Given as options,
+`--dmd-device`, `--ssf` and `--dof` work in any run.
 
 ## The controller
 

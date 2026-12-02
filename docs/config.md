@@ -27,16 +27,31 @@ window next comes to the front, and the modes when it next starts.
 
 ## Pages
 
-**Modes and picture.** The modes every run with a window starts with:
-cabinet, the DMD window, the DMD device, SSF, DOF, the backbox, HD tables
-and the display's frame rate, as if `--cabinet`, `--dmd`, `--dmd-device`,
-`--ssf`, `--dof`, `--backbox`, `--hd` and `--fps` were given (`[modes]` in
-`epicpinball.ini`). A
-helper that is not built is pointed out, and so are HD pages that are not
-(`tools/hd_tables.py` builds them).
-`--no-cabinet` and the others leave one out for a run. Also scaling,
-colours, the bars, the whole table, fullscreen, and the cabinet's turn,
-stretch and playfield display (listed by name).
+**Main.** At the top, for both: HD tables (`--hd`; HD pages not yet built
+are pointed out, `tools/hd_tables.py` builds them) and, under it, *Motion
+interpolation* (`--fps`: the ball at the display's frame rate, between the
+game's 70 pictures), which needs HD tables and is greyed out without them.
+
+Then a bar: **Desktop** or **Cabinet** (`cabinet` in `[modes]`). Each shows
+only what is its own:
+
+- *Desktop*: scaling, colours, the bars, the whole table and fullscreen;
+  the DMD in a window of its own (`--dmd`).
+- *Cabinet*: the playfield's display (listed by place), turn and stretch,
+  scaling, colours and the bars; the DMD, turned on, then a bar: *On
+  screen* (`--dmd`: in the scoreboard's window, or filling a display of
+  its own, `dmd_display`) or *DMD device* (`--dmd-device`: a ZeDMD,
+  Pixelcade or PinDMD3); the backbox screen (`--backbox`), its display,
+  scaling and your own pictures. Its other pages, Buttons, Plunger,
+  Nudging, SSF and DMD and DOF, are listed only in Cabinet; SSF and DOF are
+  turned on on their own pages.
+
+Both end with the sound card (SETUP). The modes are those every run with a
+window starts with, as if their options were given (`[modes]` in
+`epicpinball.ini`); `--no-cabinet` and the others leave one out for a run.
+A helper that is not built is pointed out. Desktop keeps what was set in
+Cabinet: the DMD device, SSF, DOF and the backbox stay in the file, and the
+game leaves them off in a run that is not a cabinet's.
 
 **Keys.** Each of the game's actions, its own key (which always works), and
 keys added to it: *+ add* takes the next key pressed, clicking a key removes
@@ -76,7 +91,7 @@ Then *Try it*: the indicator as the game draws it, larger, and what the ball
 feels and the tilt meter, worked out by the game's own `nudge.c` on a pretend
 table, 200 steps a second, so a shove that would tilt the table shows TILT.
 
-**SSF.** The effects and rolling volumes, and a speaker test on each of the
+**SSF.** SSF on or off (`ssf` in `[modes]`), the effects and rolling volumes, and a speaker test on each of the
 7.1 channels the game uses, with the game's own sounds: front left and right
 (the game's own mix) play a piece of Super Android's music, side and rear one
 of its playfield sounds, picked at random, at the effects volume. They are
@@ -87,7 +102,8 @@ the game's files a low knock stands in. A sound device with fewer than 8
 channels is pointed out.
 
 **DMD and DOF.** The ZeDMD's settings for libdmdutil
-(`saves/dmd/DMDUtil.ini`: enabled, serial port, brightness), and a DOF test:
+(`saves/dmd/DMDUtil.ini`: enabled, serial port, brightness), DOF on or off
+(`dof` in `[modes]`), and a DOF test:
 each button fires one event through the helper's `--test`, on table 1's row,
 with its output, which starts with the DOF files it uses.
 

@@ -449,6 +449,7 @@ static int saved_display, cab_display;
 static RECT saved_score, cab_score;  /* empty: the default place */
 static RECT saved_dmdw;              /* the DMD window's, in a cabinet with --dmd: kept apart, another shape */
 static int cab_bb_display = -1;      /* --backbox's display: [cabinet] backbox_display, --backbox-display; -1 the first spare */
+static int cab_dmd_display = -1;     /* --dmd's, a display of its own: [cabinet] dmd_display, --dmd-display; -1 a window */
 static Present bb_how = { PRESENT_SHARP, 0, 0, 0, 0, 0 };    /* its look: [cabinet] backbox_look */
 static char saved_hide[1024];        /* [cabinet] hide_messages as written, kept when the file is written again */
 static char saved_ssf[15][128];      /* [ssf]: effects_volume, rolling_volume, board_ep1..13 as written; "" unset */
@@ -547,6 +548,7 @@ static void settings_load(void)
     if (!host_parse_place(ini_get(ini, "cabinet", "dmd_window", "", v, sizeof v), &saved_dmdw))
         memset(&saved_dmdw, 0, sizeof saved_dmdw);
     cab_bb_display = atoi(ini_get(ini, "cabinet", "backbox_display", "-1", v, sizeof v));
+    cab_dmd_display = atoi(ini_get(ini, "cabinet", "dmd_display", "-1", v, sizeof v));
     bb_how.mode = mode_by_name(ini_get(ini, "cabinet", "backbox_look", "sharp", v, sizeof v));
     if (g_opt.cabinet) {
         S.rot = saved.rot; S.stretch = saved.stretch; cab_display = saved_display;
@@ -579,6 +581,7 @@ static void settings_args(void)
     if (g_opt.display) cab_display = atoi(g_opt.display);
     if (g_opt.score_window) host_parse_place(g_opt.score_window, &cab_score);
     if (g_opt.backbox_display) cab_bb_display = atoi(g_opt.backbox_display);
+    if (g_opt.dmd_display) cab_dmd_display = atoi(g_opt.dmd_display);
     if (g_opt.ssf_volumes) {
         double fx = SSF_GAIN, roll = SSF_GAIN;
         if (sscanf(g_opt.ssf_volumes, "%lf,%lf", &fx, &roll) < 1) fprintf(stderr, "--ssf-volumes takes FX,ROLL, e.g. 4,0\n");
@@ -586,17 +589,29 @@ static void settings_args(void)
     }
 }
 
-/* --backbox's display, of n with the playfield on pd: the one asked for, else
- * the first that is not the playfield's; -1 when there is none to spare */
-static int backbox_display(int n, int pd)
+/* The DMD's display in a cabinet with --dmd, of n with the playfield on pd:
+ * the one asked for, which it fills; -1 for a window of its own place */
+static int dmd_display(int n, int pd)
+{
+    if (!g_opt.dmd || cab_dmd_display < 0) return -1;
+    if (cab_dmd_display < n && cab_dmd_display != pd) return cab_dmd_display;
+    fprintf(stderr, "[cabinet] DMD display %d is %s: the DMD in a window\n", cab_dmd_display,
+            cab_dmd_display == pd ? "the playfield's" : "not there");
+    return -1;
+}
+
+/* --backbox's display, of n with the playfield on pd and the DMD on dd (or
+ * -1): the one asked for, else the first that is neither; -1 when there is
+ * none to spare */
+static int backbox_display(int n, int pd, int dd)
 {
     if (!backbox_on()) return -1;
-    if (cab_bb_display >= 0 && cab_bb_display < n && cab_bb_display != pd) return cab_bb_display;
+    if (cab_bb_display >= 0 && cab_bb_display < n && cab_bb_display != pd && cab_bb_display != dd) return cab_bb_display;
     if (cab_bb_display >= 0)
         fprintf(stderr, "[backbox] display %d is %s: the first other one\n", cab_bb_display,
-                cab_bb_display == pd ? "the playfield's" : "not there");
-    for (int i = 0; i < n; i++) if (i != pd) return i;
-    fprintf(stderr, "[backbox] one display, the playfield's: no backbox\n");
+                cab_bb_display == pd ? "the playfield's" : cab_bb_display == dd ? "the DMD's" : "not there");
+    for (int i = 0; i < n; i++) if (i != pd && i != dd) return i;
+    fprintf(stderr, "[backbox] no display to spare%s: no backbox\n", dd >= 0 ? " (the playfield's, the DMD's)" : ", the playfield's");
     return -1;
 }
 
@@ -650,6 +665,7 @@ static BITMAPINFO bmi;
 static struct {
     HWND wnd;
     int dirty;
+    int fills;                       /* the DMD on a display of its own: it fills it */
     uint64_t settled;                /* from here a move is the player's */
     RECT at;                         /* where it opened, then where it was last */
     uint32_t shown[FRAME_MAX];       /* what is in it */
@@ -794,6 +810,7 @@ static void menu(int x, int y)
  * the one run, as the other options are */
 static void board_moved(void)
 {
+    if (board.fills) return;                       /* its display's, not a place to keep */
     RECT r; GetWindowRect(board.wnd, &r);
     if (host_us() >= board.settled && memcmp(&r, &board.at, sizeof r)) *(g_opt.dmd ? &saved_dmdw : &saved_score) = r;
     board.at = r;
@@ -1007,9 +1024,13 @@ static void cabinet_open(HINSTANCE hi)
         placed = 0;
     }
     int bd = ndisplays > 1 ? (pd ? 0 : 1) : pd;    /* a display of its own, if there is one */
-    const int bbd = backbox_display(ndisplays, pd);
+    const int dd = dmd_display(ndisplays, pd);
+    const int bbd = backbox_display(ndisplays, pd, dd);
     if (bbd >= 0) bd = bbd;                        /* with a backbox: on it, at its foot, as a DMD under a backglass */
-    if (!placed) {
+    if ((board.fills = dd >= 0)) {                 /* the DMD's own display, all of it */
+        r = displays[dd].r;
+        fprintf(stderr, "[cabinet] the DMD on display %d\n", dd);
+    } else if (!placed) {
         const RECT b = displays[bd].r;
         int bw = b.right - b.left, bh = b.bottom - b.top;
         int w = bw < 960 ? bw : 960, h = g_opt.dmd ? w / 4 : w * 29 / 320;
@@ -1029,7 +1050,8 @@ static void cabinet_open(HINSTANCE hi)
     }
     if (board_wanted()) {
         board.wnd = CreateWindowExA(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, "epicpinball",
-                                    g_opt.dmd ? "Epic Pinball DMD" : "Epic Pinball scoreboard", WS_POPUP | WS_THICKFRAME,
+                                    g_opt.dmd ? "Epic Pinball DMD" : "Epic Pinball scoreboard",
+                                    WS_POPUP | (board.fills ? 0 : WS_THICKFRAME),
                                     r.left, r.top, r.right - r.left, r.bottom - r.top, NULL, NULL, hi, NULL);
         if (!board.wnd) fatal("the scoreboard window: error %lu", (unsigned long)GetLastError());
         SetWindowPos(board.wnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
@@ -1367,7 +1389,7 @@ static RECT board_place(void)
  * the one run, as the other options are */
 static void board_moved(void)
 {
-    if (!board.x11) return;                        /* it has no place to speak of */
+    if (!board.x11 || board.fills) return;         /* it has no place to speak of */
     RECT r = board_place();
     if (host_us() >= board.settled && memcmp(&r, &board.at, sizeof r)) *(g_opt.dmd ? &saved_dmdw : &saved_score) = r;
     board.at = r;
@@ -1442,8 +1464,9 @@ static void cabinet_open(void)
     }
     const char *driver = SDL_GetCurrentVideoDriver();
     board.x11 = driver && !strcmp(driver, "x11");
-    const int bbd = backbox_display(n, pd);
-    board.fills = !board.x11 && n > 1 && bbd < 0;   /* with a backbox, that display is the backbox's */
+    const int dd = dmd_display(n, pd);
+    const int bbd = backbox_display(n, pd, dd);
+    board.fills = dd >= 0 || (!board.x11 && n > 1 && bbd < 0);   /* with a backbox, that display is the backbox's */
     if (!board.x11)
         fprintf(stderr, "[cabinet] video driver %s: the scoreboard cannot be placed or kept on top (X11 can)%s\n",
                 driver ? driver : "?", board.fills ? ": it fills a display of its own" : "");
@@ -1457,7 +1480,13 @@ static void cabinet_open(void)
     }
     int bd = n > 1 ? (pd ? 0 : 1) : pd;              /* a display of its own, if there is one */
     if (bbd >= 0) bd = bbd;                          /* with a backbox: on it, at its foot, as a DMD under a backglass */
-    if (!placed) {
+    if (dd >= 0) {                                   /* the DMD's own display, all of it */
+        SDL_Rect b = { 0, 0, 960, 240 };
+        SDL_GetDisplayBounds(sdl[dd], &b);
+        r = (RECT){ b.x, b.y, b.x + b.w, b.y + b.h };
+        bd = dd;
+        fprintf(stderr, "[cabinet] the DMD on display %d\n", dd);
+    } else if (!placed) {
         SDL_Rect b = { 0, 0, 960, 87 };
         SDL_GetDisplayBounds(sdl[bd], &b);
         int w = b.w < 960 ? b.w : 960, h = g_opt.dmd ? w / 4 : w * 29 / 320;
@@ -1513,7 +1542,7 @@ static void cabinet_open(void)
     }
     if (board.wnd) {
         SDL_ShowWindow(board.wnd);
-        if (board.x11) SDL_SetWindowPosition(board.wnd, r.left, r.top);
+        if (board.x11 && !board.fills) SDL_SetWindowPosition(board.wnd, r.left, r.top);
         present_window(board.wnd, score, sw, sh, (double)sw / sh, &board.how);
     }
     SDL_ShowWindow(wnd);

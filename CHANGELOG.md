@@ -7,6 +7,11 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **A DMD monitor in a cabinet** (`--dmd-display N`, `[cabinet] dmd_display`;
+  the settings tool's DMD *Display*): with `--cabinet --dmd`, the DMD fills
+  display N, black beside it, for cabinets with a monitor of their own for
+  it. The backbox's default display skips it. Without it, the DMD is a
+  window as before.
 - **A quiet launch for nudging** (`launch_quiet` in `controller.ini`'s
   `[nudge]`, 750 ms; the settings tool's *Quiet after a launch*): while a
   ball waits in the shooter lane, and that long after it leaves it, the
@@ -330,6 +335,18 @@ All notable changes to this project are documented here. The format follows
 - `--feedback-log` and `--plunger-trace`, for testing both. Conformance 152.
 
 ### Changed
+- **Reworked the settings tool's first page** (now *Main*): HD tables and
+  *Motion interpolation* (`--fps`, which needs HD and is greyed out
+  without it) at the top, then a Desktop or Cabinet bar (`cabinet` in
+  `[modes]`), each showing only its own settings: a desktop's window,
+  whole table and fullscreen; a cabinet's playfield, its DMD (on, then
+  *On screen* or *DMD device*) and backbox. Buttons, Plunger, Nudging, SSF and DMD and DOF are listed only
+  in Cabinet; SSF and DOF are turned on there, on their own pages.
+- **A cabinet's modes from `[modes]` need a cabinet run**: `dmd_device`,
+  `ssf` and `dof` set in `epicpinball.ini` start only with `cabinet = 1` or
+  `--cabinet`, as `backbox` already did, so the tool's Desktop keeps them for
+  Cabinet without them running on a desktop. `--dmd-device`, `--ssf` and
+  `--dof` given as options work in any run.
 - **Made DOF rows take each table's colours.** The flashers, the Back MX and
   the side MXs used the same white, yellow, orange, cyan, magenta, green and
   blue on every table; each table now has its own, from its playfield art

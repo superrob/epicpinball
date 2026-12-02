@@ -24,7 +24,12 @@ and CMake; [dmd/](../dmd/README.md)), and `--dmd-device` is the same option.
 no scoreboard window opens: the DMD shows the scoreboard. With `--dmd` the
 second window is the DMD's (borderless, on top, dragged and remembered like
 the scoreboard's, as `[cabinet] dmd_window`), dark when no table is up and
-never the game's bar. Either takes the messages
+never the game's bar. A cabinet with a monitor of its own for the DMD sets
+`--dmd-display N` (`[cabinet] dmd_display`, the settings tool's DMD
+*Display*): the DMD then fills that display, black beside it, and is not
+dragged; the backbox, if any, takes another. A display that is not there,
+or is the playfield's, leaves the DMD in its window, with a line saying so.
+Either takes the messages
 of tables 1-8 off the playfield, since the DMD shows them. Closing the DMD
 window hides it; the game goes on.
 

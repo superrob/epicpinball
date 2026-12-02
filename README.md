@@ -264,7 +264,8 @@ actions ([docs](docs/cabinet-feedback.md#keys-and-buttons)).
 | `--playfield-display N` | with `--cabinet`: the display the playfield fills; they are listed at start |
 | `--score-window X,Y,W,H` | with `--cabinet`: where the scoreboard (or with `--dmd`, the DMD) window goes, this run |
 | `--backbox` | with `--cabinet`: a backbox screen, each table's own art and the title, flashing with the table's events ([docs](docs/remaster.md#the-backbox)) |
-| `--backbox-display N` | with `--backbox`: its display (default: the first that is not the playfield's) |
+| `--backbox-display N` | with `--backbox`: its display (default: the first that is neither the playfield's nor the DMD's) |
+| `--dmd-display N` | with `--cabinet --dmd`: the DMD fills display N, a monitor of its own (`[cabinet] dmd_display`; default: a window) |
 | `--hd` | a table's page at four times its size, in `--cabinet` and the whole table: build the pages first, `tools/hd_tables.py` ([docs](docs/remaster.md#hd-tables)) |
 | `--fps`, `--fps-rate N` | with `--hd`: as many pictures a second as the display shows (or N), the ball in each where it is at that moment ([docs](docs/remaster.md#the-displays-frame-rate)) |
 | `--setup` | SETUP.EXE, the game's own sound-card menu, in a window: what it saves goes to the save folder |

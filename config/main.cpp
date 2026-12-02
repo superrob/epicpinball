@@ -316,10 +316,6 @@ static std::vector<Disp> displays()
 
 #define MODES 8
 static const char *const k_modes[MODES] = { "cabinet", "dmd", "dmd_device", "ssf", "dof", "backbox", "hd", "fps" };
-static const char *const k_mode_labels[MODES] = { "Cabinet (--cabinet)", "DMD window (--dmd)", "DMD device (--dmd-device)",
-                                                  "SSF exciters (--ssf)", "DOF (--dof)", "Backbox screen (--backbox, in a cabinet)",
-                                                  "HD tables (--hd, in a cabinet and the whole table)",
-                                                  "Display's frame rate (--fps, with HD tables: the ball between the game's 70 pictures)" };
 static const char *const k_scales[5] = { "sharp", "smooth", "crt", "nearest", "integer" };
 static const char *const k_axes[6] = { "X", "Y", "Z", "RX", "RY", "RZ" };
 
@@ -328,6 +324,7 @@ struct Settings {
     int scale = 0, vivid = 0, black_bars = 0, whole = 0, fullscreen = 0;
     int rotation = 0, stretch = 0, display = 0;
     int bb_display = -1, bb_scale = 0;               /* -1: the first display that is not the playfield's; sharp */
+    int dmd_display = -1;                            /* -1: the DMD in a window; else filling that display */
     float fx = 4, roll = 4;
     std::vector<int> keys[KEY_ACTIONS];
     std::string bdev;
@@ -384,6 +381,7 @@ static std::vector<Entry> entries(const Settings &s)
     E(g_ini, "cabinet", "playfield_display", std::to_string(s.display));
     E(g_ini, "cabinet", "backbox_display", std::to_string(s.bb_display));
     E(g_ini, "cabinet", "backbox_look", k_scales[s.bb_scale]);
+    E(g_ini, "cabinet", "dmd_display", std::to_string(s.dmd_display));
     E(g_ini, "ssf", "effects_volume", num(s.fx));
     E(g_ini, "ssf", "rolling_volume", num(s.roll));
     for (int a = 0; a < KEY_ACTIONS; a++) E(g_ctl, "keys", k_actions[a].name, list_text(s.keys[a], true));
@@ -434,6 +432,7 @@ static Settings load()
     s.stretch = atoi(get(g_ini, "cabinet", "stretch", "0").c_str()) != 0;
     s.display = atoi(get(g_ini, "cabinet", "playfield_display", "0").c_str());
     s.bb_display = atoi(get(g_ini, "cabinet", "backbox_display", "-1").c_str());
+    s.dmd_display = atoi(get(g_ini, "cabinet", "dmd_display", "-1").c_str());
     const std::string bl = get(g_ini, "cabinet", "backbox_look", "sharp");
     for (int i = 0; i < 5; i++) if (!strcasecmp(bl.c_str(), k_scales[i])) s.bb_scale = i;
     s.fx = (float)atof(get(g_ini, "ssf", "effects_volume", "4").c_str());
@@ -650,8 +649,165 @@ static void run_setup()
     }).detach();
 }
 
+/* A mode's checkbox ([modes]), with what is missing for it beside */
+static void mode_box(int i, const char *label, const char *tip, bool ready = true, const char *why = nullptr)
+{
+    bool on = g_s.mode[i];
+    if (ImGui::Checkbox(label, &on)) g_s.mode[i] = on;
+    if (tip) help(tip);
+    if (!ready) { ImGui::SameLine(); ImGui::TextColored({ 1, 0.6f, 0.2f, 1 }, "%s", why); }
+}
+
+/* A display picker: -1 is `none_text` when there is one */
+static void display_combo(const char *label, int &d, const std::vector<Disp> &ds, const char *none_text = nullptr)
+{
+    char cur[160];
+    if (d < 0 && none_text) snprintf(cur, sizeof cur, "%s", none_text);
+    else if (d >= 0 && d < (int)ds.size()) snprintf(cur, sizeof cur, "%d: %s %dx%d", d, ds[d].name.c_str(), ds[d].w, ds[d].h);
+    else snprintf(cur, sizeof cur, "%d: (not connected)", d);
+    ImGui::SetNextItemWidth(400);
+    if (ImGui::BeginCombo(label, cur)) {
+        if (none_text && ImGui::Selectable(none_text, d < 0)) d = -1;
+        for (int i = 0; i < (int)ds.size(); i++) {
+            snprintf(cur, sizeof cur, "%d: %s %dx%d at %d,%d", i, ds[i].name.c_str(), ds[i].w, ds[i].h, ds[i].x, ds[i].y);
+            if (ImGui::Selectable(cur, d == i)) d = i;
+        }
+        ImGui::EndCombo();
+    }
+}
+
+/* A choice of `n` as joined buttons, `width` wide in all (0: the whole line); the one clicked, else -1 */
+static int seg_bar(const char *const *names, int n, int sel, float width = 0, float tall = 1.6f)
+{
+    if (width <= 0) width = ImGui::GetContentRegionAvail().x;
+    const float w = (width - 4 * (n - 1)) / n, h = ImGui::GetFrameHeight() * tall;
+    int hit = -1;
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4, 0));
+    for (int i = 0; i < n; i++) {
+        const bool on = i == sel;
+        ImGui::PushStyleColor(ImGuiCol_Button, on ? ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive)
+                                                  : ImGui::GetStyleColorVec4(ImGuiCol_FrameBg));
+        ImGui::PushStyleColor(ImGuiCol_Text, on ? ImGui::GetStyleColorVec4(ImGuiCol_Text)
+                                                : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        if (i) ImGui::SameLine();
+        if (ImGui::Button(names[i], ImVec2(w, h))) hit = i;
+        ImGui::PopStyleColor(2);
+    }
+    ImGui::PopStyleVar();
+    return hit;
+}
+
+/* Desktop or Cabinet ([modes] cabinet) */
+static void mode_bar()
+{
+    static const char *const names[2] = { "Desktop", "Cabinet" };
+    const int hit = seg_bar(names, 2, g_s.mode[0] != 0);
+    if (hit >= 0) g_s.mode[0] = hit;
+}
+
+/* A cabinet's DMD: on or off, then on a screen ([modes] dmd) or on a real DMD ([modes] dmd_device) */
+static void cabinet_dmd()
+{
+    static int kind = 0;                             /* 0 on a screen, 1 on a DMD device; kept while the DMD is off */
+    if (g_s.mode[1] || g_s.mode[2]) kind = g_s.mode[2] ? 1 : 0;
+    bool on = g_s.mode[1] || g_s.mode[2];
+    if (ImGui::Checkbox("A 128x32 DMD", &on)) {
+        g_s.mode[1] = on && kind == 0;
+        g_s.mode[2] = on && kind == 1;
+    }
+    help("The messages of tables 1-8 leave the playfield for it (docs/dmd.md).");
+    ImGui::Indent();
+    ImGui::BeginDisabled(!on);
+    static const char *const names[2] = { "On screen", "DMD device" };
+    const int hit = seg_bar(names, 2, kind, 400, 1.2f);
+    if (hit >= 0) {
+        kind = hit;
+        if (on) { g_s.mode[1] = kind == 0; g_s.mode[2] = kind == 1; }
+    }
+    if (kind == 0) {
+        display_combo("Display##dmd", g_s.dmd_display, displays(), "none: a window of its own");
+        help("--dmd. For a DMD monitor of its own: the DMD fills that display, black beside it, and the backbox takes "
+             "another. Without one, the DMD is a window at the backbox's foot, or where you put it.");
+    } else {
+        const bool built = exists("dmd/build/epicpinball-dmd") || exists("dmd/build/epicpinball-dmd.exe");
+        if (built) ImGui::TextDisabled("A ZeDMD, Pixelcade or PinDMD3 (--dmd-device): set it up under DMD and DOF.");
+        else ImGui::TextColored({ 1, 0.6f, 0.2f, 1 }, "Its helper is not built: " HELPER_BUILD("dmd") " (docs/dmd.md).");
+    }
+    ImGui::EndDisabled();
+    ImGui::Unindent();
+}
+
 static void page_modes()
 {
+    const bool cab = g_s.mode[0] != 0;
+    bool b;
+
+    ImGui::SeparatorText("Remaster");
+    mode_box(6, "HD tables (--hd)",
+             "Each table at four times its size, upscaled from its own art (docs/remaster.md). On a desktop it shows in "
+             "the whole table (F7); a cabinet always shows the whole table.",
+             exists("work/hd/table1.hd"), "no HD pages yet: tools/hd_tables.py builds them (docs/remaster.md)");
+    ImGui::Indent();
+    ImGui::BeginDisabled(!g_s.mode[6]);
+    mode_box(7, "Motion interpolation (--fps)",
+             "The ball moved at your display's frame rate instead of the game's 70 pictures a second: in each picture it "
+             "is where the game has it at that moment. Only the ball; it needs HD tables.");
+    ImGui::EndDisabled();
+    ImGui::Unindent();
+
+    ImGui::Spacing();
+    mode_bar();
+    ImGui::Spacing();
+
+    ImGui::SeparatorText(cab ? "Playfield" : "Picture");
+    if (cab) {
+        const std::vector<Disp> ds = displays();
+        display_combo("Display##playfield", g_s.display, ds);
+        static const char *const turns[4] = { "0", "90", "180", "270" };
+        ImGui::SetNextItemWidth(200);
+        ImGui::Combo("Turned (degrees, F6)", &g_s.rotation, turns, 4);
+        b = g_s.stretch;
+        if (ImGui::Checkbox("Stretched to its display (F5)", &b)) g_s.stretch = b;
+    }
+    ImGui::SetNextItemWidth(200);
+    ImGui::Combo("Scaling", &g_s.scale, k_scales, 5);
+    b = g_s.vivid;
+    if (ImGui::Checkbox("Vivid colours", &b)) g_s.vivid = b;
+    b = g_s.black_bars;
+    if (ImGui::Checkbox("Black beside the picture (else blurred)", &b)) g_s.black_bars = b;
+    if (!cab) {
+        b = g_s.whole;
+        if (ImGui::Checkbox("The whole table, no scrolling (F7)", &b)) g_s.whole = b;
+        b = g_s.fullscreen;
+        if (ImGui::Checkbox("Fullscreen", &b)) g_s.fullscreen = b;
+    }
+
+    ImGui::SeparatorText("DMD");
+    if (!cab)
+        mode_box(1, "A 128x32 DMD (--dmd)",
+                 "In a window of its own, and the messages of tables 1-8 leave the playfield for it (docs/dmd.md).");
+    else {
+        cabinet_dmd();
+
+        ImGui::SeparatorText("Backbox");
+        mode_box(5, "A backbox screen (--backbox)", "Each table's own art, cut from its playfield, flashing with the "
+                 "table's events; the title in PINBALL's menus.");
+        ImGui::BeginDisabled(!g_s.mode[5]);
+        const std::vector<Disp> ds = displays();
+        display_combo("Display##backbox", g_s.bb_display, ds, "the first one to spare");
+        ImGui::SetNextItemWidth(200);
+        ImGui::Combo("Scaling##backbox", &g_s.bb_scale, k_scales, 5);
+        if (ImGui::Button("Your own pictures...", ImVec2(220, 0))) {
+            const std::string dir = g_save + "/backbox";
+            make_dir(dir.c_str());
+            open_folder(dir);
+        }
+        help("A picture of yours takes a table's place: table1.png to table13.png in this folder (PNG, JPG or BMP), "
+             "and title.png for PINBALL's menus. The scoreboard (or DMD) window sits at the backbox's foot unless you "
+             "have moved it.");
+        ImGui::EndDisabled();
+    }
+
     ImGui::SeparatorText("Sound card");
     static int seen = -1;
     static std::string card;
@@ -663,78 +819,13 @@ static void page_modes()
     help("The game's own sound-card menu (SETUP.EXE): card, port, IRQ, DMA and quality, and its Instructions. "
          "What it saves goes into this save folder, never into the game's.");
 
-    ImGui::SeparatorText("Every run with a window starts with");
-    const bool helper[MODES] = { true, true, exists("dmd/build/epicpinball-dmd") || exists("dmd/build/epicpinball-dmd.exe"), true,
-                                 exists("dof/build/epicpinball-dof") || exists("dof/build/epicpinball-dof.exe"), true,
-                                 exists("work/hd/table1.hd"), true };
-    const char *why[MODES] = { nullptr, nullptr, "its helper is not built: " HELPER_BUILD("dmd") " (docs/dmd.md)", nullptr,
-                               "its helper is not built: " HELPER_BUILD("dof") " (docs/cabinet-feedback.md)", nullptr,
-                               "no HD pages yet: tools/hd_tables.py builds them (docs/remaster.md)", nullptr };
-    for (int i = 0; i < MODES; i++) {
-        bool on = g_s.mode[i];
-        if (ImGui::Checkbox(k_mode_labels[i], &on)) g_s.mode[i] = on;
-        if (!helper[i]) { ImGui::SameLine(); ImGui::TextColored({ 1, 0.6f, 0.2f, 1 }, "%s", why[i]); }
-    }
-    ImGui::TextDisabled("For one run without one: --no-cabinet, --no-dmd, --no-dmd-device, --no-ssf, --no-dof, --no-backbox, --no-hd, --no-fps");
-
-    ImGui::SeparatorText("Picture");
-    ImGui::SetNextItemWidth(200);
-    ImGui::Combo("Scaling", &g_s.scale, k_scales, 5);
-    bool b = g_s.vivid;
-    if (ImGui::Checkbox("Vivid colours", &b)) g_s.vivid = b;
-    b = g_s.black_bars;
-    if (ImGui::Checkbox("Black beside the picture (else blurred)", &b)) g_s.black_bars = b;
-    b = g_s.whole;
-    if (ImGui::Checkbox("The whole table, no scrolling", &b)) g_s.whole = b;
-    b = g_s.fullscreen;
-    if (ImGui::Checkbox("Fullscreen", &b)) g_s.fullscreen = b;
-
-    ImGui::SeparatorText("Cabinet");
-    static const char *const turns[4] = { "0", "90", "180", "270" };
-    ImGui::SetNextItemWidth(200);
-    ImGui::Combo("Playfield turned (degrees, F6)", &g_s.rotation, turns, 4);
-    b = g_s.stretch;
-    if (ImGui::Checkbox("Playfield stretched to its display (F5)", &b)) g_s.stretch = b;
-    ImGui::SetNextItemWidth(400);
-    char cur[160];
-    const std::vector<Disp> ds = displays();
-    if (g_s.display >= 0 && g_s.display < (int)ds.size()) {
-        const Disp &d = ds[g_s.display];
-        snprintf(cur, sizeof cur, "%d: %s %dx%d", g_s.display, d.name.c_str(), d.w, d.h);
-    } else snprintf(cur, sizeof cur, "%d: (not connected)", g_s.display);
-    if (ImGui::BeginCombo("Playfield display", cur)) {
-        for (int i = 0; i < (int)ds.size(); i++) {
-            snprintf(cur, sizeof cur, "%d: %s %dx%d at %d,%d", i, ds[i].name.c_str(), ds[i].w, ds[i].h, ds[i].x, ds[i].y);
-            if (ImGui::Selectable(cur, g_s.display == i)) g_s.display = i;
-        }
-        ImGui::EndCombo();
-    }
-
-    ImGui::SeparatorText("Backbox");
-    ImGui::SetNextItemWidth(400);
-    if (g_s.bb_display < 0) snprintf(cur, sizeof cur, "the first that is not the playfield's");
-    else if (g_s.bb_display < (int)ds.size()) {
-        const Disp &d = ds[g_s.bb_display];
-        snprintf(cur, sizeof cur, "%d: %s %dx%d", g_s.bb_display, d.name.c_str(), d.w, d.h);
-    } else snprintf(cur, sizeof cur, "%d: (not connected)", g_s.bb_display);
-    if (ImGui::BeginCombo("Backbox display", cur)) {
-        if (ImGui::Selectable("the first that is not the playfield's", g_s.bb_display < 0)) g_s.bb_display = -1;
-        for (int i = 0; i < (int)ds.size(); i++) {
-            snprintf(cur, sizeof cur, "%d: %s %dx%d at %d,%d", i, ds[i].name.c_str(), ds[i].w, ds[i].h, ds[i].x, ds[i].y);
-            if (ImGui::Selectable(cur, g_s.bb_display == i)) g_s.bb_display = i;
-        }
-        ImGui::EndCombo();
-    }
-    ImGui::SetNextItemWidth(200);
-    ImGui::Combo("Backbox scaling", &g_s.bb_scale, k_scales, 5);
-    if (ImGui::Button("Your own pictures...", ImVec2(220, 0))) {
-        const std::string dir = g_save + "/backbox";
-        make_dir(dir.c_str());
-        open_folder(dir);
-    }
-    help("Each table's own art is cut from its playfield. A picture of yours takes its place: table1.png to "
-         "table13.png in this folder (PNG, JPG or BMP), and title.png for PINBALL's menus. The scoreboard (or DMD) "
-         "window sits at the backbox's foot unless you have moved it.");
+    ImGui::Spacing();
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    ImGui::TextWrapped("%s", cab ? "For one run without one: --no-cabinet, --no-hd, --no-fps, --no-dmd, --no-dmd-device, "
+                                   "--no-backbox, --no-ssf, --no-dof"
+                                 : "For one run without one: --no-hd, --no-fps, --no-dmd. A cabinet's own modes, set in "
+                                   "Cabinet, stay off on a desktop.");
+    ImGui::PopStyleColor();
 }
 
 static int g_capture_key = -1, g_capture_button = -1;     /* the action waiting for a key or button */
@@ -1371,6 +1462,7 @@ static void page_ssf()
     ImGui::TextWrapped("SSF plays the board's sounds on a cabinet's exciters, where on the table they happen: the game's "
                        "own sound on the front pair, the board on the side and rear pairs (docs/ssf.md). It needs a 7.1 "
                        "sound device.");
+    mode_box(3, "SSF in every cabinet run (--ssf)", nullptr);
     ImGui::SetNextItemWidth(300);
     ImGui::SliderFloat("Effects volume", &g_s.fx, 0, 10, "%.1f");
     ImGui::SetNextItemWidth(300);
@@ -1442,9 +1534,12 @@ static void page_dmd_dof()
         ImGui::SetNextItemWidth(300);
         ImGui::SliderInt("Brightness", &g_s.z_bright, 0, 15);
     }
-    ImGui::SeparatorText("DOF test");
+    ImGui::SeparatorText("DOF");
     const bool built = exists("dof/build/epicpinball-dof") || exists("dof/build/epicpinball-dof.exe");
+    mode_box(4, "DOF in every cabinet run (--dof)", "Table events to the cabinet's toys through libdof, with VPinball's "
+             "DOF files (docs/cabinet-feedback.md).");
     if (!built) { ImGui::TextColored({ 1, 0.6f, 0.2f, 1 }, "The DOF helper is not built: " HELPER_BUILD("dof") " (docs/cabinet-feedback.md)."); return; }
+    ImGui::SeparatorText("DOF test");
     ImGui::TextWrapped("Each fires one event through table 1's row for a moment, with the DOF files the game uses "
                        "(the first line of the output says where they are).");
     static const char *const ev[] = { "FlipperLeft", "FlipperRight", "SlingshotLeft", "SlingshotRight", "Bumper1", "Bumper2",
@@ -1596,7 +1691,8 @@ static void import_window()
 
 /* ---- the window ---------------------------------------------------------------------- */
 
-static const char *const k_pages[] = { "Modes and picture", "Keys", "Buttons", "Plunger", "Nudging", "SSF", "DMD and DOF" };
+static const char *const k_pages[] = { "Main", "Keys", "Buttons", "Plunger", "Nudging", "SSF", "DMD and DOF" };
+static const bool k_page_cabinet[] = { false, false, true, true, true, true, true };   /* only listed in Cabinet */
 static int g_page;
 static bool g_quit, g_ask_quit;
 static const char *g_shot;                           /* --shot: the picture, then out */
@@ -1688,8 +1784,9 @@ static void draw()
     ImGui::SetNextWindowSize(io.DisplaySize);
     ImGui::Begin("main", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBringToFrontOnFocus);
     ImGui::BeginChild("nav", ImVec2(220, -60), ImGuiChildFlags_Borders);
+    if (!g_s.mode[0] && k_page_cabinet[g_page] && !g_shot) g_page = 0;    /* Desktop again (Undo) */
     for (int i = 0; i < (int)(sizeof k_pages / sizeof k_pages[0]); i++)
-        if (ImGui::Selectable(k_pages[i], g_page == i)) g_page = i;
+        if ((g_s.mode[0] || !k_page_cabinet[i] || g_page == i) && ImGui::Selectable(k_pages[i], g_page == i)) g_page = i;
     ImGui::Separator();
     if (ImGui::Button("Import from VPinball", ImVec2(-1, 0))) {
         if (!*g_imp_path) vpx_find(g_imp_path, sizeof g_imp_path);

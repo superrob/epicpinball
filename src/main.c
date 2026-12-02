@@ -31,11 +31,14 @@
  *                     (or saves/backbox/tableN.png), the title in the menus,
  *                     flashing with the table's events (docs/remaster.md)
  *   --backbox-display N  its display (default: the first that is not the playfield's)
+ *   --dmd-display N   with --cabinet --dmd, the DMD filling display N, a monitor of its own
  *   --present WxH     --shot-at frames through the presenter at that size
  * Settings changed in the window are kept in epicpinball.ini in the save
  * folder; the options above win over it, and headless runs read only them.
  * Its [modes] (cabinet, backbox, dmd, dmd_device, ssf, dof = 1; the settings tool sets
- * them) turn those on in every run with a window, as their options do:
+ * them) turn those on in every run with a window, as their options do; dmd_device,
+ * ssf, dof and backbox only when the run is a cabinet's (cabinet = 1 or --cabinet):
+ * the tool's Desktop leaves them set for its Cabinet. --dmd-device, --ssf and --dof given work in any run.
  *   --hd              a table's page at four times its size, in --cabinet and in the whole table
  *                     (F7): the HD pages tools/hd_tables.py builds of your copy, work/hd/
  *   --fps             with --hd: as many pictures a second as the display shows, not the game's
@@ -126,6 +129,7 @@ static const char *cabinet_check(void)
         if (g_opt.rotate || g_opt.stretch || g_opt.display || g_opt.score_window)
             return "--rotate, --stretch, --playfield-display and --score-window need --cabinet";
         if (g_opt.backbox || g_opt.backbox_display) return "--backbox and --backbox-display need --cabinet";
+        if (g_opt.dmd_display) return "--dmd-display needs --cabinet (and --dmd)";
         return NULL;
     }
     RECT r;
@@ -138,6 +142,8 @@ static const char *cabinet_check(void)
         return "--score-window takes X,Y,W,H, at least 32x8, e.g. 1920,0,1280,116";
     if (g_opt.backbox_display && (!*g_opt.backbox_display || g_opt.backbox_display[strspn(g_opt.backbox_display, "0123456789")]))
         return "--backbox-display takes a display's number, from 0";
+    if (g_opt.dmd_display && (!*g_opt.dmd_display || g_opt.dmd_display[strspn(g_opt.dmd_display, "0123456789")]))
+        return "--dmd-display takes a display's number, from 0";
     return NULL;
 }
 
@@ -241,6 +247,7 @@ int main(int argc, char **argv)
             g_opt.fps = 1;
         }
         else if (!strcmp(a, "--backbox-display") && v) { g_opt.backbox_display = v; i++; }
+        else if (!strcmp(a, "--dmd-display") && v) { g_opt.dmd_display = v; i++; }
         else if (!strcmp(a, "--present") && v) { sscanf(v, "%dx%d", &g_opt.present_w, &g_opt.present_h); i++; }
         else if (!strcmp(a, "--fullscreen")) g_opt.fullscreen = 1;
         else if (!strcmp(a, "--realtime")) g_opt.realtime = 1;
@@ -275,7 +282,10 @@ int main(int argc, char **argv)
     }
     const char *wrong = cabinet_check();
     if (wrong && mode_ini[0]) { mode_skip(0, wrong); wrong = cabinet_check(); }
-    if (wrong && mode_ini[5] && !g_opt.cabinet) { mode_skip(5, "it is a cabinet's, and this run is not one"); wrong = cabinet_check(); }
+    if (!g_opt.cabinet)                             /* the settings tool's Desktop keeps a cabinet's modes for its Cabinet */
+        for (int k = 2; k <= 5; k++)
+            if (mode_ini[k]) mode_skip(k, "it is a cabinet's, and this run is not one (--cabinet, or cabinet = 1)");
+    wrong = cabinet_check();
     if (!wrong && g_opt.plunger_trace && !plunger_trace(g_opt.plunger_trace))
         wrong = "--plunger-trace takes ms:percent,... in order of time, e.g. 20000:0,20500:100,20540:0";
     if (!wrong && g_opt.nudge_trace && !nudge_trace(g_opt.nudge_trace))

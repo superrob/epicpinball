@@ -59,6 +59,7 @@ typedef struct {
     int autoplay;             /* --autoplay, testing: flips, launches and starts games itself */
     int backbox;              /* --backbox: with --cabinet, a backbox screen: the table's art, flashing */
     const char *backbox_display;   /* --backbox-display N: its display */
+    const char *dmd_display;  /* --dmd-display N: with --cabinet --dmd, the DMD filling a display of its own */
     int hd;                   /* --hd: a table's page at four times its size, from work/hd/ (tools/hd_tables.py) */
     int fps;                  /* --fps: with --hd, as many pictures a second as the display shows, the balls where they are in each (motion.c) */
     int fps_rate;             /* --fps-rate N: that many instead */
