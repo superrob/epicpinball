@@ -190,4 +190,5 @@ with the card's monitor recorded: at volume 1 the exciters' level in play was
 a fifth of the front's (peaks -12 dBFS), too quiet to hear; at the default 4
 it is about the front's, peaks rounded off at the knee. By ear on that
 cabinet: the board on the exciters, and the rolling ball after two retunings
-(**Rolling**, above).
+(**Rolling**, above). Each table's own board effects (its holes, posts and
+targets, above) were heard in play on the same cabinet under Windows.

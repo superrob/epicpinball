@@ -5,13 +5,6 @@
 - **Play it by hand.** Every table has been played by script for half a minute.
   A real session — multiball, every table's modes and bonus rounds, entering a
   high score — will find what scripts do not.
-- **Listen to it.** The sound is verified by measurement (an SB16 stereo stream,
-  two smooth channels, music-shaped spectrum), not by ear. It is interpolated
-  linearly from 22 kHz to 44.1 kHz; a windowed resampler is the next step if
-  that is not enough.
-- **Try the remaster's hotkeys and menu by hand.** The whole table, the
-  presenter and the settings file are checked headless and in a recorded
-  window; F7-F12, the menu and the pad were not pressed by a test.
 - **Cabinet feedback on every table.** `--dof` and the analog plunger work on
   a real cabinet on table 1; tables 2 to 13 have lit a Windows cabinet's LED
   strips, button lights and DMD on `--autoplay`; the coils work there in
@@ -36,8 +29,9 @@
   lettering); until then they show the cut, and table 8's is little more
   than its marble.
 - **The display's frame rate** (`--fps`), from here:
-  - looked at on a cabinet and on Windows' Direct3D presenter; whether the
-    ball one step behind the flippers is felt;
+  - looked at on a cabinet and on Windows' Direct3D presenter (it looks
+    right on a 240 Hz desktop screen); whether the ball one step behind the
+    flippers is felt;
   - the flippers, which stay at the game's three pictures each, 70 times a
     second;
   - the pictures locked to the display's retrace, which needs the game off
@@ -70,9 +64,6 @@
   looked at, headless, docs/dmd.md; every table's on a Windows cabinet's
   ZeDMD on `--autoplay`): the jackpots, modes and later levels `--autoplay`
   does not reach; table 1's 66x13 picture in the bar.
-- **SSF** (works on a real cabinet's exciters): each table's own board
-  effects beyond slots 0-6 by ear on a cabinet (they were chosen by sample
-  and by when they play: docs/ssf.md).
 - **`--table`**: a frontend's own start and exit keys.
 - **Nudging**: nudge buttons on a board that has them; tables 2-13 by
   hand on a cabinet.

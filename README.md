@@ -38,7 +38,7 @@ conformance harness passes 154/154 on Linux.**
 | Intro, menus, table select, high scores | ✅ |
 | All 13 tables: playfield, scrolling, flippers, plunger, tilt | ✅ |
 | Dot-matrix scoreboard (the VGA split screen) | ✅ |
-| Music and effects: Sound Blaster 16, 8-bit stereo, 22 kHz | ✅ measured, see below |
+| Music and effects: Sound Blaster 16, 8-bit stereo, 22 kHz | ✅ measured and listened to, see below |
 | Windowed play at real speed | ✅ |
 | Linux, natively (gcc, SDL2) | ✅ played on a real Linux desktop and a cabinet; 154/154 conformance on Arch (133/133 on Debian 13, before cabinet mode) |
 | Gamepad (XInput, `controller.ini`, GOG's DOSBox mapping by default) | implemented, untested on a real pad |
@@ -61,7 +61,8 @@ conformance harness passes 154/154 on Linux.**
 Everything marked ✅ was seen working in scripted headless runs, which the
 conformance harness repeats. The sound was checked by measurement — a stereo
 stream whose two channels are each smooth signals with a music-shaped
-spectrum — not yet by ear. A full game has been played by hand; most tables
+spectrum — and by ear, where it sounds as it should. The remaster's hotkeys
+and settings menu have been tried by hand. A full game has been played by hand; most tables
 have still seen only scripted play: treat this as an alpha.
 
 ## What the remaster adds

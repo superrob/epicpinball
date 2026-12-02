@@ -473,8 +473,8 @@ a second with `--fps` against 206 without. `--trace` prints the steps a
 second when the table ends: about 210 is the game at its pace.
 
 `fps = 1` in `[modes]` turns it on in every run with a window (the settings
-tool has it); `--no-fps` leaves it out for a run. Not yet: the motion judged
-by eye; a cabinet (`--cabinet` with it has run headless and on SDL's dummy
+tool has it); `--no-fps` leaves it out for a run. The motion has been judged
+by eye on a 240 Hz desktop screen, and looks right. Not yet: a cabinet (`--cabinet` with it has run headless and on SDL's dummy
 display, with a DMD, not on a screen); Windows itself (the Windows build's
 headless pictures are the Linux build's, and it ran in a window under Wine).
 
