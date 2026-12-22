@@ -72,6 +72,8 @@
 - Changing the game. Its tables are 320-pixel bitmaps and stay so: `--hd`
   (docs/remaster.md) lays a page upscaled from them over the same picture
   and falls back to the game's pixel wherever the two differ; it draws no
-  table anew, and the game underneath is untouched.
+  table anew, and the game underneath is untouched. `--3d` (docs/3d.md)
+  does draw one anew, from the same art and beside the same game: only the
+  picture is new.
 - Glow on the lamps, as the SimCity 2000 recomp has: the lamps are not the
   brightest colours on these tables, the plastics are (docs/remaster.md).

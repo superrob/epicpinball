@@ -5,7 +5,7 @@ py tools/conformance.py            # needs your game data in original/ and a bui
 py tools/conformance.py --update   # record the current count as the new baseline
 ```
 
-Current figure (2026-12-01, Linux): **193/193.** The whole run takes under two minutes:
+Current figure (2026-12-22, Linux): **206/206.** The whole run takes under two minutes:
 headless time is deterministic and runs far faster than real time
 ([architecture](architecture.md#time)). Frames, audio and logs of the last run
 stay in `work/conformance/` to explain any FAIL.
@@ -15,9 +15,9 @@ on Linux (`python3 tools/conformance.py`), or whatever `EPIC_EXE` names. The
 two builds' frames matched bit for bit when last compared (2026-10-22): the
 lifted C and the machine are the same code under either compiler. The 11 cabinet checks and the 8 backbox
 checks are Linux only; Windows prints them as skipped and does not count them against the baseline. The 18
-HD checks need numpy and Pillow for `tools/hd_tables.py` and are skipped the same way without them. The
+HD checks need numpy and Pillow for `tools/hd_tables.py` and are skipped the same way without them; the 13 `--3d` checks need those too, Linux, and OpenGL 3.3. The
 feedback checks are written for both but have only been run on Linux, so the
-baseline of 193 is unproven on Windows. They need `work/feedback`, which the
+baseline of 206 is unproven on Windows. They need `work/feedback`, which the
 harness makes first (`tools/feedback_map.py`).
 
 ## What it checks, and why that is the ground truth

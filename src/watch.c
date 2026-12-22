@@ -28,6 +28,7 @@
 #include "watch.h"
 #include "nudge.h"
 #include "motion.h"
+#include "scene3d.h"
 #include "feedback.h"
 #include "plunger.h"
 #include <ctype.h>
@@ -737,6 +738,23 @@ static void switch_log(const char *fmt, ...)
     fflush(f);
 }
 
+/* EPIC_BALL_LOG=FILE (testing, tools/table3d.py): each ball at each physics
+ * step: ms, its slot, x and y in 1/128 pixels, whether it is on the ramps
+ * (its own layer byte; -1 where the map has none), and both flippers' places */
+static void ball_log(void)
+{
+    static FILE *f;
+    static int asked;
+    if (!asked++) { const char *p = getenv("EPIC_BALL_LOG"); if (p) f = fopen(p, "w"); }
+    if (!f) return;
+    for (int i = 0; i < M.slots; i++) {
+        if (rd16(DS + M.active + 2u * i) != 1) continue;
+        const int fx = *M.ball_fn ? (int16_t)rd16(DS + M.frac_x + 2u * i) : 0, fy = *M.ball_fn ? (int16_t)rd16(DS + M.frac_y + 2u * i) : 0;
+        fprintf(f, "%.1f %d %d %d %d %u %u\n", now_ms(), i, (int16_t)rd16(DS + M.x + 2u * i) * 128 + fx, (int16_t)rd16(DS + M.y + 2u * i) * 128 + fy,
+                M.layer ? g_cpu.mem[DS + M.layer - WATCH_LAYERS + 2u * i] : -1, rd16(DS + M.flip_l), rd16(DS + M.flip_r));
+    }
+}
+
 void watch_enter(CPU *cpu, const char *fn)
 {
     if (!strcmp(fn, M.lamp_list_fn)) {                       /* the lamps' list, in SI */
@@ -778,6 +796,8 @@ void watch_enter(CPU *cpu, const char *fn)
     }
     if (!strcmp(fn, M.step_fn)) {
         motion_step(&M, g_cpu.mem + DS);                   /* --fps: where each ball is before it */
+        scene3d_step(&M, g_cpu.mem + DS);                  /* --3d: and how high */
+        ball_log();
         if (!sound()) return;
         nudge_step(&M, g_cpu.mem + DS);          /* a shove of the cabinet, as this step begins */
         stepped();

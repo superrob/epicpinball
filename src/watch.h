@@ -45,6 +45,10 @@ typedef struct {
     char ball_fn[24];
     uint16_t frac_x, frac_y, ball_layer;
     uint8_t cover[2][2];
+/* Which balls are on the ramps: a byte each (every other one, as the words
+ * above), WATCH_LAYERS before the one the engine keeps for the ball it is at,
+ * in all 13 tables (its step copies one to the other and back) */
+#define WATCH_LAYERS 12
     uint16_t x_min;                  /* where the game keeps a ball's x off the left edge (guard.c) */
     /* the lamps: the renderer (SI the list of lamp states it draws), the
      * blitter it hands each lamp's lit or unlit picture, the segment of those

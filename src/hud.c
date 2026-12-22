@@ -11,8 +11,8 @@ static uint32_t blend(uint32_t under, uint32_t over, double a)
 {
     if (a <= 0) return under;
     if (a > 1) a = 1;
-    uint32_t r = 0xFF000000u;
-    for (int s = 0; s < 24; s += 8) {
+    uint32_t r = 0;                              /* the alpha as the colours: on a clear picture it comes out premultiplied */
+    for (int s = 0; s < 32; s += 8) {
         const double u = (under >> s) & 0xFF, o = (over >> s) & 0xFF;
         r |= (uint32_t)(u + (o - u) * a + 0.5) << s;
     }

@@ -44,7 +44,7 @@
 #define SLOTS 8
 #define STEP_US 4762                  /* a third of a frame: until the gaps are measured */
 
-static int wanted, fps;
+static int wanted, tracked, fps;       /* tracked: the balls are followed, --fps or not (--3d) */
 
 typedef struct { int x, y, on; } Place;                   /* of 128 to a pixel; on: the slot's flag */
 typedef struct { int n; uint64_t at; struct { int slot, x, y, layer; } b[SLOTS]; } Drawn;
@@ -65,6 +65,7 @@ static int rd16(const uint8_t *ds, unsigned a) { return ds[a & 0xFFFF] | ds[(a +
 
 void motion_wanted(int f) { wanted = 1; fps = f; }
 int motion_on(void) { return wanted; }
+void motion_track(void) { tracked = 1; }
 
 int motion_fps(int display_hz)
 {
@@ -75,7 +76,7 @@ int motion_fps(int display_hz)
 
 void motion_table(void)
 {
-    if (wanted && steps > 1)
+    if ((wanted || tracked) && steps > 1)
         trace("[fps] the game took %u steps in %.2f s: %.1f a second\n", steps, (stepped_at - first_step) / 1e6,
               (steps - 1) / ((stepped_at - first_step) / 1e6));
     memset(before, 0, sizeof before);
@@ -102,7 +103,7 @@ static int slots(const WatchMap *m) { return m->slots < SLOTS ? m->slots : SLOTS
 
 void motion_step(const WatchMap *m, const uint8_t *ds)
 {
-    if (!wanted || !*m->ball_fn) return;
+    if ((!wanted && !tracked) || !*m->ball_fn) return;
     const uint64_t t = emu_us();
     if (steps && t - stepped_at < 1000) return;         /* steps back to back (the game catching up): one move */
     if (steps) gap[(steps - 1) % 3] = t - stepped_at;   /* the gap after the step before this one */
@@ -116,7 +117,7 @@ void motion_step(const WatchMap *m, const uint8_t *ds)
 
 void motion_drawn(const WatchMap *m, const uint8_t *ds, int x, int y)
 {
-    if (!wanted || !*m->ball_fn) return;
+    if ((!wanted && !tracked) || !*m->ball_fn) return;
     const uint64_t t = emu_us();
     if (t - drawn_at > 3000 || t < drawn_at) {          /* a new frame's first */
         now ^= 1;
@@ -148,6 +149,50 @@ int motion_settle(int at, int scale, int was, int known)
     const int fine = at * scale;                        /* of 128 to an HD pixel */
     if (known && abs(fine - was * 128) < 128) return was;
     return fine >= 0 ? (fine + 64) / 128 : -((-fine + 64) / 128);
+}
+
+/* Where the ball in a slot is at this moment, in 128ths of a pixel */
+static void at_now(const WatchMap *m, const uint8_t *d, int s, uint64_t since, int *x, int *y)
+{
+    const Place p = place(m, d, s), *p0 = &before[s];
+    const int moved = p0->on && abs(p.x - p0->x) <= 8 * 128 && abs(p.y - p0->y) <= 8 * 128;   /* not put there */
+    *x = moved ? motion_between(p0->x, p.x, since, lasts) : p.x;
+    *y = moved ? motion_between(p0->y, p.y, since, lasts) : p.y;
+}
+
+int motion_places(BallAt *o, int max)
+{
+    uint32_t ds, cs;
+    const WatchMap *m = watch_table(&ds, &cs);
+    if (!m || !*m->ball_fn) return 0;
+    const uint8_t *d = g_cpu.mem + ds;
+    const uint64_t t = emu_us(), since = t >= stepped_at ? t - stepped_at : 0;
+    int told[SLOTS] = { 0 }, n = 0;
+    for (int f = 0; f < 2; f++) {
+        const Drawn *dr = &drawn[f ? now ^ 1 : now];
+        /* drawn within two frames of the step last taken: the game may stand still since (paused), and it is there yet */
+        if (!dr->n || (stepped_at > dr->at && stepped_at - dr->at >= FRESH_US) || (f && drawn[now].at > dr->at + FRESH_US)) continue;
+        for (int i = 0; i < dr->n && n < max; i++) {
+            const int s = dr->b[i].slot;
+            if (s < 0 || told[s] || rd16(d, m->active + 2u * s) == 0) continue;
+            told[s] = 1;
+            o[n].slot = s;
+            at_now(m, d, s, since, &o[n].x, &o[n].y);
+            n++;
+        }
+    }
+    return n;
+}
+
+int motion_boxes(int (*box)[4], int max)
+{
+    int n = 0;
+    for (int f = 0; f < 2; f++)
+        for (int i = 0; i < drawn[f].n && n < max; i++, n++) {
+            box[n][0] = drawn[f].b[i].x - 1; box[n][1] = drawn[f].b[i].y - 1;
+            box[n][2] = box[n][3] = 18;
+        }
+    return n;
 }
 
 int motion_balls(int scale, HdBall *a, int *na, HdBall *b, int *nb, int max, const uint8_t **cover)
@@ -184,10 +229,8 @@ int motion_balls(int scale, HdBall *a, int *na, HdBall *b, int *nb, int max, con
             if (!p.on || told[s]) o[n].lay = 0;         /* gone since; or the newer frame has it */
             if (o[n].lay) told[s] = 1;
             if (!p.on) continue;
-            const Place *p0 = &before[s];
-            const int moved = p0->on && abs(p.x - p0->x) <= 8 * 128 && abs(p.y - p0->y) <= 8 * 128;   /* not put there */
-            const int x = moved ? motion_between(p0->x, p.x, since, lasts) : p.x;
-            const int y = moved ? motion_between(p0->y, p.y, since, lasts) : p.y;
+            int x, y;
+            at_now(m, d, s, since, &x, &y);
             if (!seen[s]) {                             /* the same place in both frames' lists */
                 laid[s].x = motion_settle(x, scale, laid[s].x, laid[s].known);
                 laid[s].y = motion_settle(y, scale, laid[s].y, laid[s].known);

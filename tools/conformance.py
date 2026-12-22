@@ -751,6 +751,122 @@ def scenario_determinism(out):
     return [('determinism: two runs, identical frames', frames[0] is not None and frames[0] == frames[1])]
 
 
+SCENE_CHECKS = 13        # scenario_scene's
+
+
+SCENE_TABLES = 1, 2
+
+
+def scene_table(out, n):
+    """Table n's scene, built and played. -> its results, the scene's path and
+    its game's sound; None with no OpenGL"""
+    name = '' if n == 1 else f'table {n}: '
+    keys, p, end = table_keys(n)
+    shots = {f's{k:02d}': p + 1500 + k * 2200 for k in range(12)}
+    flat, solid, top = (os.path.join(out, k) for k in ('flat', 'solid', 'top'))
+    made = subprocess.run([sys.executable, os.path.join(ROOT, 'tools', 'table3d.py'), '--out', os.path.join(solid, 'save', '3d'), str(n)],
+                          cwd=ROOT, capture_output=True)
+    scene = os.path.join(solid, 'save', '3d', f'table{n}.e3d')
+    os.makedirs(os.path.join(top, 'save', '3d'), exist_ok=True)
+    os.makedirs(flat, exist_ok=True)
+    if os.path.exists(scene):
+        shutil.copy(scene, os.path.join(top, 'save', '3d'))
+    run(flat, end / 1000, keys, shots, ['--whole-table', '--dmd'])
+    code, log = run(solid, end / 1000, keys, shots, ['--3d', '--present', '640x480'])
+    if 'no OpenGL 3.3 without a display' in log:
+        return None
+    run(top, end / 1000, keys, shots, ['--3d', '--present', '320x399'], {'EPIC_3D_TOP': '1'})
+    res = [(f'3d: table {n}\'s scene is built, and read', made.returncode == 0 and f'[3d] table {n}: ' in log and code == 0)]
+    seen = [read_bmp(f) if os.path.exists(f) else (0, 0, b'') for f in (os.path.join(solid, k + '.bmp') for k in sorted(shots))]
+    res.append((f'3d: {name}its pictures are the size asked for, none of them dark, nor two alike',
+                all(s[0] == 640 and luma(s) > 5 for s in seen) and len({hash(tuple(s[2])) for s in seen}) == len(seen)))
+    wav = [open(os.path.join(d, 'audio.wav'), 'rb').read() if os.path.exists(os.path.join(d, 'audio.wav')) else d.encode() for d in (flat, solid)]
+    res.append((f'3d: {name}the game is the same game, its sound sample for sample', wav[0] == wav[1] and len(wav[0]) > 100000))
+    worst = None
+    mask = os.path.join(solid, 'save', '3d', f'make{n}', 'as-drawn.png')
+    if os.path.exists(mask):
+        import numpy as np
+        from PIL import Image
+        same = np.array(Image.open(mask)) > 0
+        off = []
+        for k in shots:
+            a, b = (np.array(Image.open(os.path.join(d, k + '.bmp')).convert('RGB')).astype(int) for d in (flat, top))
+            off.append(int(((np.abs(a[:same.shape[0]] - b).max(-1) > 3) & same).sum()) if b.shape[:2] == same.shape else 10 ** 6)
+        worst = max(off)
+        print(f'  3d: table {n}, {int(same.sum())} pixels of the floor compared, {len(off)} times; at most {worst} differ', file=sys.stderr)
+    res.append((f'3d: {name}from straight above, its floor is the game\'s own page, lamps and dimming too, but for the ball',
+                worst is not None and int(same.sum()) > 40000 and worst <= 230))
+    return res, scene, wav[0]
+
+
+def scenario_scene(out):
+    """--3d, with a scene in the page's own pixels (tools/table3d.py, into the
+    run's save folder), drawn with no window (OpenGL without a display). The
+    game must be the same game, its sound sample for sample; and the scene
+    looked at from straight above and unlit (EPIC_3D_TOP) must be the game's
+    page wherever nothing stands on it and nothing was taken out of its art
+    (the builder says where), lamps and dimming and all, but for one ball.
+    None when this machine has no OpenGL 3.3 without a display."""
+    one = scene_table(out, 1)
+    if one is None:
+        return None
+    res, scene, sound = one
+    for t in SCENE_TABLES[1:]:
+        res += scene_table(os.path.join(out, f'table{t}'), t)[0]
+    keys, p, _ = table_keys(1)
+    d = os.path.join(out, 'damaged')
+    os.makedirs(os.path.join(d, 'save', '3d'), exist_ok=True)
+    data = bytearray(open(scene, 'rb').read()) if os.path.exists(scene) else bytearray(64)
+    data[12] ^= 1                                       # its checksum
+    open(os.path.join(d, 'save', '3d', 'table1.e3d'), 'wb').write(data)
+    code, log = run(d, (p + 3000) / 1000, keys, {'s': p + 2500}, ['--3d'])
+    # work/3d may have a good one, which is then used: refused is what is asked
+    res.append(('3d: a damaged scene is refused, and the game goes on', code == 0 and 'a damaged 3D table' in log and os.path.exists(os.path.join(d, 's.bmp'))))
+    d = os.path.join(out, 'none')
+    os.makedirs(d, exist_ok=True)
+    keys, p, _ = table_keys(9)
+    code, log = run(d, (p + 3000) / 1000, keys, {'s': p + 2500}, ['--3d'])
+    w = read_bmp(os.path.join(d, 's.bmp'))[0] if os.path.exists(os.path.join(d, 's.bmp')) else 0
+    res.append(('3d: a table with no scene says so, and is the game\'s own picture', code == 0 and 'no 3D scene for table 9' in log and w == 320))
+    return res + scene_cabinet(out, scene, sound)
+
+
+def scene_cabinet(out, scene, sound):
+    """--3d --cabinet: the same game; upright unless turned, and turned it is
+    the same picture (nearly: its edges are sampled the other way round); and
+    --room-light is the room's alone, so less of it is darker."""
+    import numpy as np
+    from PIL import Image
+    keys, p, end = table_keys(1)
+    shots = {'a': p + 6000, 'b': p + 14000}
+    got = {}
+    for name, secs, extra in (('up', end / 1000, ['--present', '540x960']),
+                              ('side', (p + 14500) / 1000, ['--present', '960x540', '--rotate', '90']),
+                              ('dim', (p + 14500) / 1000, ['--present', '540x960', '--room-light', '25'])):
+        d = os.path.join(out, 'cabinet-' + name)
+        os.makedirs(os.path.join(d, 'save', '3d'), exist_ok=True)
+        paths = [os.path.join(d, k + '.bmp') for k in shots]
+        for f in paths:                                 # none left from the last run
+            if os.path.exists(f):
+                os.remove(f)
+        if os.path.exists(scene):
+            shutil.copy(scene, os.path.join(d, 'save', '3d'))
+        run(d, secs, keys, shots, ['--3d', '--cabinet'] + extra)
+        got[name] = [np.array(Image.open(f).convert('RGB')).astype(int) if os.path.exists(f) else np.zeros((1, 1, 3), int) for f in paths]
+    wav = os.path.join(out, 'cabinet-up', 'audio.wav')
+    same = os.path.exists(wav) and open(wav, 'rb').read() == sound
+    upright = all(a.shape == (960, 540, 3) and a.mean() > 5 for a in got['up'])
+    right = wrong = 255.0
+    if upright and all(a.shape == (540, 960, 3) for a in got['side']):
+        right = max(np.abs(np.rot90(a, -1) - b).mean() for a, b in zip(got['up'], got['side']))
+        wrong = min(np.abs(np.rot90(a, 1) - b).mean() for a, b in zip(got['up'], got['side']))
+        print(f'  3d: the cabinet turned is {right:.2f} off a level on average, turned the wrong way {wrong:.2f}', file=sys.stderr)
+    dim = upright and all(b.shape == a.shape and 0 < b.mean() < 0.7 * a.mean() for a, b in zip(got['up'], got['dim']))
+    return [('3d: in a cabinet it is the same game too, sample for sample, and its picture upright', bool(same and upright)),
+            ('3d: in a cabinet --rotate 90 is the same picture, turned', bool(right < 2 and wrong > 5 * right)),
+            ('3d: --room-light 25 is darker than 100', bool(dim))]
+
+
 def lift_checks():
     out = []
     gen = os.path.join(ROOT, 'work', 'gen')
@@ -804,6 +920,12 @@ def main():
             print(f'SKIP  hd: tools/hd_tables.py needs numpy and Pillow ({HD_CHECKS} checks)')
         else:
             results += scenario_hd(sub('hd'))
+        scene = scenario_scene(sub('scene')) if hd_tool() and os.name != 'nt' else None
+        if scene is None:
+            skipped += SCENE_CHECKS
+            print(f'SKIP  3d: Linux, numpy and Pillow, and OpenGL 3.3 ({SCENE_CHECKS} checks)')
+        else:
+            results += scene
         results += scenario_setup(sub('setup'))
         results += scenario_determinism(sub('det'))
     for name, ok in results:
