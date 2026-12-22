@@ -129,6 +129,20 @@ void dmd_pipe_close(void)
         child = NULL;
     }
 }
+#elif defined(__APPLE__)
+/* macOS has no SOCK_SEQPACKET socket pair, and dmd/ is not built for it */
+int dmd_pipe_alive(void) { return 0; }
+
+int dmd_pipe_open(const char *helper, const char *savedir)
+{
+    (void)helper; (void)savedir;
+    fprintf(stderr, "--dmd-device is not supported on macOS (--dmd shows the DMD in a window)\n");
+    return 0;
+}
+
+void dmd_pipe_frame(const uint32_t *px) { (void)px; }
+void dmd_pipe_tick(void) {}
+void dmd_pipe_close(void) {}
 #else
 #include <errno.h>
 #include <signal.h>

@@ -28,8 +28,9 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BASELINE = os.path.join(ROOT, 'tests', 'conformance_baseline.json')
+BUILD = 'build-macos' if sys.platform == 'darwin' else 'build-linux'   # not on Windows: build/
 EXE = os.environ.get('EPIC_EXE') or (os.path.join(ROOT, 'build', 'Release', 'epicpinball.exe') if os.name == 'nt'
-                                     else os.path.join(ROOT, 'build-linux', 'epicpinball'))
+                                     else os.path.join(ROOT, BUILD, 'epicpinball'))
 DATA = os.path.join(ROOT, 'original')
 TABLES = 13
 

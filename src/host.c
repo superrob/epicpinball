@@ -50,6 +50,9 @@
 #else
 #include <SDL.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 #endif
 
 #define FRAME_MAX FRAME_PIXELS
@@ -1234,11 +1237,31 @@ static struct {
 } board;                             /* --cabinet's scoreboard window */
 static struct { SDL_Window *wnd; int dirty; } bbox;   /* --backbox's: a display of its own, under the scoreboard */
 
+#ifdef __APPLE__
+#define OPENER "open"
+#else
+#define OPENER "xdg-open"
+#endif
+
 static void open_file(const char *path)
 {
     char cmd[600];
-    snprintf(cmd, sizeof cmd, "xdg-open \"%s\" >/dev/null 2>&1 &", path);
+    snprintf(cmd, sizeof cmd, OPENER " \"%s\" >/dev/null 2>&1 &", path);
     if (system(cmd)) {}
+}
+
+/* This program's own path into me; 0 if it cannot be had */
+static int own_path(char *me, size_t size)
+{
+#ifdef __APPLE__
+    uint32_t n = (uint32_t)size;
+    return _NSGetExecutablePath(me, &n) == 0;
+#else
+    const ssize_t n = readlink("/proc/self/exe", me, size - 1);
+    if (n <= 0) return 0;
+    me[n] = 0;
+    return 1;
+#endif
 }
 
 /* The settings tool (config/, docs/config.md), beside this program; without
@@ -1246,9 +1269,8 @@ static void open_file(const char *path)
  * window next comes to the front (and the modes at its next start). */
 static void settings_tool(void)
 {
-    char me[512], cmd[1200];
-    const ssize_t n = readlink("/proc/self/exe", me, sizeof me - 1);
-    char *slash = n > 0 ? (me[n] = 0, strrchr(me, '/')) : NULL;
+    char me[1024], cmd[1800];
+    char *slash = own_path(me, sizeof me) ? strrchr(me, '/') : NULL;
     if (slash) {
         snprintf(slash + 1, sizeof me - (slash + 1 - me), "epicpinball-config");
         if (access(me, X_OK) == 0) {
@@ -1619,7 +1641,12 @@ static void desktop_open(void)
         int s = g_opt.window ? g_opt.window : 3;
         x = y = SDL_WINDOWPOS_UNDEFINED; w = 320 * s; h = 240 * s;
     }
-    wnd = SDL_CreateWindow("Epic Pinball", x, y, w, h, SDL_WINDOW_RESIZABLE);
+#ifdef __APPLE__
+    const uint32_t sharp = SDL_WINDOW_ALLOW_HIGHDPI;       /* Retina's own pixels, not doubled points */
+#else
+    const uint32_t sharp = 0;
+#endif
+    wnd = SDL_CreateWindow("Epic Pinball", x, y, w, h, SDL_WINDOW_RESIZABLE | sharp);
     if (!wnd) fatal("SDL window: %s", SDL_GetError());
     remember_place();
     if (g_opt.dmd) {                               /* --dmd: a window of its own, beside */

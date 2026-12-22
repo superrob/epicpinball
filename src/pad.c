@@ -226,7 +226,11 @@ static int joy_attached(Joy *j) { return SDL_JoystickGetAttached(j); }
 static int joy_axis(Joy *j, int a) { return SDL_JoystickGetAxis(j, a); }
 static int joy_button(Joy *j, int b) { return SDL_JoystickGetButton(j, b) != 0; }
 
+#ifdef __APPLE__
+static const char k_no_joysticks[] = "No joysticks.";
+#else
 static const char k_no_joysticks[] = "No joysticks. (May this user read /dev/input? docs/cabinet-feedback.md)";
+#endif
 
 static int joy_list_begin(void)
 {

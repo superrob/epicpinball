@@ -4,7 +4,7 @@
 
 **Epic Pinball** (Epic MegaGames, 1993) — all thirteen tables of the GOG
 *Complete Collection*, taken apart from their shipping DOS executables and
-rebuilt as one native program for Windows or Linux. No DOSBox. No emulator.
+rebuilt as one native program for Windows, Linux or macOS. No DOSBox. No emulator.
 
 <img src="docs/screenshots/play.gif" width="480" alt="Super Android running as recompiled native code: the ball comes off the plunger and up through the top lanes">
 
@@ -40,6 +40,7 @@ conformance harness passes 154/154 on Linux.**
 | Dot-matrix scoreboard (the VGA split screen) | ✅ |
 | Music and effects: Sound Blaster 16, 8-bit stereo, 22 kHz | ✅ measured and listened to, see below |
 | Windowed play at real speed | ✅ |
+| macOS, natively (Apple clang, SDL2), desktop play only | 193/193 conformance on an Apple Silicon Mac (macOS 26); the game's window, DMD window, HD and the settings tool seen drawing; not yet played by hand |
 | Linux, natively (gcc, SDL2) | ✅ played on a real Linux desktop and a cabinet; 154/154 conformance on Arch (133/133 on Debian 13, before cabinet mode) |
 | Gamepad (XInput, `controller.ini`, GOG's DOSBox mapping by default) | implemented, untested on a real pad |
 | `SETUP.EXE`, the sound-card menu (`--setup`, or the settings tool's *Choose with SETUP*), and its Instructions (`HELPME.EXE`) | ✅ lifted: every menu and language headless, its `SOUNDCRD.INF`, driver settings and `.INI` byte for byte as the original SETUP writes them (in DOSBox-X, for every card); the Sound Blaster (mono, Pro, 16, clone, any port, IRQ, DMA and quality), PC Speaker (the tables' effects on it, no music) and No Sound play; Gravis Ultrasound (a GF1 model: its voices, card memory, timers and IRQs, at any port, IRQ and DMA) plays too, and the Pro Audio Spectrum (its PCM, with MVSOUND.SYS's answers). At PINBALL's start its `-cd` check is still answered, not run |
@@ -223,6 +224,38 @@ upper-case names, fetches pcrecomp next to this folder, and runs
 settles in four rounds, about 85 seconds. After a change, `./build-linux.sh`
 rebuilds. `python3 tools/conformance.py` runs the checks against
 `build-linux/epicpinball`.
+
+### On macOS
+
+Desktop play: the game, its picture options, the `--dmd` window, HD tables and
+the settings tool. Install the compiler and, with [Homebrew](https://brew.sh),
+the rest:
+
+```sh
+xcode-select --install
+```
+
+```sh
+brew install cmake pkgconf sdl2 innoextract
+```
+
+```sh
+./setup.sh                  # or: ./setup.sh /the/folder/holding/PINBALL.EXE
+```
+
+```sh
+./epicpinball.sh
+```
+
+It builds into `build-macos/`; after a change, `./build-macos.sh` rebuilds,
+and `./epicpinball-config.sh` is the settings tool. On a Mac keyboard the
+F-keys need **Fn** (unless the system is set to use them as standard keys),
+F11 is the system's *Show Desktop*, so go fullscreen with **Option+Return**,
+and there is no PrtSc key.
+
+Not supported on macOS: a real DMD (`--dmd-device`) and DOF (`--dof`), whose
+helpers are not built for it. Cabinet mode, the backbox and SSF compile and
+their headless checks pass, but have not been tried on any hardware.
 
 ## Usage
 

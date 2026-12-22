@@ -1,6 +1,6 @@
 #!/bin/bash
-# Linux setup: the same steps as Setup.cmd (scripts/setup.ps1), for a native
-# Linux program -- no Wine, no DOSBox.
+# Linux and macOS setup: the same steps as Setup.cmd (scripts/setup.ps1), for a
+# native program -- no Wine, no DOSBox.
 #
 #   1. check the tools (gcc, CMake, Python 3, git, SDL2), and say which
 #      packages to install when one is missing
@@ -9,7 +9,7 @@
 #      unpacks with innoextract (nothing is run)
 #   3. copy the game files into original/
 #   4. fetch the pcrecomp toolkit next to this folder
-#   5. tools/discover.py: lift, build (build-linux/), play every table
+#   5. tools/discover.py: lift, build (build-linux/, on macOS build-macos/), play every table
 #      headless, lift again, until nothing new turns up
 #   6. leave a launcher here: epicpinball.sh
 #
@@ -31,6 +31,8 @@ while [ $# -gt 0 ]; do
 done
 cd "$(dirname "$0")"
 ROOT=$PWD
+BUILD=build-linux
+[ "$(uname)" = Darwin ] && BUILD=build-macos
 # The toolkit revision this game needs (README, "Building from source").
 PCRECOMP_URL=https://github.com/sp00nznet/pcrecomp
 PCRECOMP_REF=1dfdaef3a51c670e5931b0e5ef1a3b6e6cd9383e  # pcrecomp#74, #75
@@ -46,9 +48,14 @@ for t in gcc cmake python3 pkg-config; do command -v "$t" >/dev/null || need+=("
 command -v pkg-config >/dev/null && ! pkg-config --exists sdl2 && need+=("SDL2's development files")
 if [ ${#need[@]} -gt 0 ]; then
   say "  Missing: ${need[*]}. From your package manager, for example:"
-  say "    Debian, Ubuntu: sudo apt install gcc g++ cmake python3 git pkg-config libsdl2-dev innoextract"
-  say "    Fedora:         sudo dnf install gcc gcc-c++ cmake python3 git pkgconf sdl2-compat-devel innoextract"
-  say "    Arch:           sudo pacman -S gcc cmake python git pkgconf sdl2 innoextract"
+  if [ "$(uname)" = Darwin ]; then
+    say "    macOS:          xcode-select --install   (the compiler, git and python3)"
+    say "                    brew install cmake pkgconf sdl2 innoextract   (Homebrew, https://brew.sh)"
+  else
+    say "    Debian, Ubuntu: sudo apt install gcc g++ cmake python3 git pkg-config libsdl2-dev innoextract"
+    say "    Fedora:         sudo dnf install gcc gcc-c++ cmake python3 git pkgconf sdl2-compat-devel innoextract"
+    say "    Arch:           sudo pacman -S gcc cmake python git pkgconf sdl2 innoextract"
+  fi
   say "  (innoextract only to unpack GOG's installer; ffmpeg only for --record.)"
   fail "install them, then run ./setup.sh again."
 fi
@@ -98,8 +105,9 @@ else
   for f in "$src"/*; do
     [ -f "$f" ] || continue
     b=$(basename "$f")
-    case "${b,,}" in *.conf|*.pdf|*.map|*.bat|*.ico|*.info|*.hashdb|*.script|*.ini|*.dll|*.sh|*.desktop) continue ;; esac
-    cp "$f" "$dest/${b^^}"
+    # tr, not ${b,,}: macOS's bash is 3.2
+    case "$(printf %s "$b" | tr '[:upper:]' '[:lower:]')" in *.conf|*.pdf|*.map|*.bat|*.ico|*.info|*.hashdb|*.script|*.ini|*.dll|*.sh|*.desktop) continue ;; esac
+    cp "$f" "$dest/$(printf %s "$b" | tr '[:lower:]' '[:upper:]')"
   done
 fi
 
@@ -125,12 +133,12 @@ export PCRECOMP_HOME
 # ---- 5. lift + build ----------------------------------------------------------------
 step "[4/5] Lifting and building, then playing each table headless to find the rest"
 python3 tools/discover.py
-[ -x build-linux/epicpinball ] || fail "the build finished but build-linux/epicpinball is missing."
+[ -x $BUILD/epicpinball ] || fail "the build finished but $BUILD/epicpinball is missing."
 python3 tools/feedback_map.py || say "  No feedback map: cabinet feedback and the analog plunger will be off. The game is fine."
 python3 tools/dmd_survey.py > /dev/null || say "  No DMD maps: --dmd will show nothing. The game is fine."
 
 # ---- 6. launcher --------------------------------------------------------------------
-printf '#!/bin/sh\ncd "$(dirname "$0")" && exec build-linux/epicpinball "$@"\n' > epicpinball.sh
+printf '#!/bin/sh\ncd "$(dirname "$0")" && exec %s/epicpinball "$@"\n' "$BUILD" > epicpinball.sh
 chmod +x epicpinball.sh
 step "[5/5] Ready: ./epicpinball.sh"
 say "Shift keys flip, Space plunges, Alt+Enter toggles fullscreen, F10 or right-click for settings."

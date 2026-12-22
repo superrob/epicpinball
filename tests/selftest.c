@@ -1255,7 +1255,11 @@ static void test_dof_pipe(void)
     real_clock = 1;
     assert(dof_open(path, dir));
     feedback_table(0, "ep1", "LR", "hole1=TestHole:L kickback1=Kickback:L");
+#ifdef __APPLE__
+    pump(2000);                  /* macOS checks a new script before its first run: it can take over 300 ms */
+#else
     pump(300);
+#endif
     feedback_event(1, FB_FLIPPER_LEFT, 1, (FbDetail){ 0 });
     pump(1200);                                           /* held, and nothing said: no fault, and no off */
     feedback_event(1, FB_DRAIN, 1, (FbDetail){ 0 });

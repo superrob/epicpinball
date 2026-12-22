@@ -123,6 +123,14 @@ static int run_lines(const std::string &cmd, const std::function<void(const char
 #endif
 }
 
+#ifdef __APPLE__
+#define BUILD_DIR "build-macos"
+#define BUILD_SCRIPT "build-macos.sh"
+#else
+#define BUILD_DIR "build-linux"
+#define BUILD_SCRIPT "build-linux.sh"
+#endif
+
 /* The game, beside this program (as the builds put it), else where a build leaves it */
 static std::string game_exe()
 {
@@ -137,7 +145,7 @@ static std::string game_exe()
     for (const char *c : { "build\\Release\\epicpinball.exe", "build-msvc\\epicpinball.exe" })
         if (exists(c)) return c;
 #else
-    if (exists("build-linux/epicpinball")) return "build-linux/epicpinball";
+    if (exists(BUILD_DIR "/epicpinball")) return BUILD_DIR "/epicpinball";
 #endif
     return "";
 }
@@ -1318,7 +1326,7 @@ static void ssf_record()
 #ifdef _WIN32
         if (exe.empty()) err = "the game is not built (Setup.cmd)";
 #else
-        if (exe.empty()) err = "the game is not built (build-linux.sh)";
+        if (exe.empty()) err = "the game is not built (" BUILD_SCRIPT ")";
 #endif
         else if (!exists("original/EP1.DAT")) err = "the game's files are not in original/";
         else if (!std::filesystem::create_directories(dir, ec)) err = "cannot make " + dir.string();
@@ -2055,6 +2063,9 @@ int main(int argc, char **argv)
         ImGui_ImplSDLRenderer2_NewFrame();
         ImGui_ImplSDL2_NewFrame();
         draw();
+        /* a HiDPI display (Retina) has more pixels than the window's points */
+        const ImVec2 px = ImGui::GetIO().DisplayFramebufferScale;
+        SDL_RenderSetScale(ren, px.x, px.y);
         SDL_SetRenderDrawColor(ren, 20, 20, 24, 255);
         SDL_RenderClear(ren);
         ImGui_ImplSDLRenderer2_RenderDrawData(ImGui::GetDrawData(), ren);

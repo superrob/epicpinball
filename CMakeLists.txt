@@ -8,7 +8,8 @@
 #   cmake -B build -G "Visual Studio 17 2022" -A x64
 #   py tools/discover.py        # lift, build, play, repeat until settled
 #
-# On Linux the same, with gcc and SDL2 (build-linux.sh):
+# On Linux the same, with gcc and SDL2 (build-linux.sh), and on macOS with
+# Apple clang (into build-macos/):
 #   cmake -B build-linux -DCMAKE_BUILD_TYPE=Release
 cmake_minimum_required(VERSION 3.20)
 project(epicpinball C)
@@ -77,6 +78,11 @@ if(EXISTS "${GEN}/images_list.c")
         target_link_libraries(epicpinball PRIVATE user32 gdi32 winmm shell32 d3d11 dxgi dxguid dinput8)
     else()
         target_link_libraries(epicpinball PRIVATE PkgConfig::SDL2 m)
+    endif()
+    if(APPLE)
+        # lifted call chains are deep, and EXEC nests a whole program; macOS
+        # fixes the main thread's stack when it links (main.c's setrlimit is Linux's)
+        target_link_options(epicpinball PRIVATE -Wl,-stack_size,0x1000000)
     endif()
     if(EPIC_TRACE)
         target_compile_definitions(epicpinball PRIVATE RECOMP_TRACE EPIC_DEBUG)

@@ -7,6 +7,11 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **macOS** (Apple Silicon tried): `setup.sh` builds a native program into
+  `build-macos/` with Apple clang and SDL2, for desktop play, with HD tables
+  and the settings tool (drawn at a Retina display's own pixels). The main
+  thread's stack is set when it links. A real DMD and DOF are not supported
+  there; cabinet mode is untried.
 - **A DMD monitor in a cabinet** (`--dmd-display N`, `[cabinet] dmd_display`;
   the settings tool's DMD *Display*): with `--cabinet --dmd`, the DMD fills
   display N, black beside it, for cabinets with a monitor of their own for

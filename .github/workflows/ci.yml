@@ -1,7 +1,7 @@
 # Build, test, lint on every push and PR (repo rules, section 8).
 #
 # The game is commercial and never in the repository, so CI cannot lift or
-# play it: on Windows and on Linux it builds the runtime's selftest (split
+# play it: on Windows, Linux and macOS it builds the runtime's selftest (split
 # screen, SB16 stereo, the image registry -- no game data), checks the Python
 # and the shell, and runs the conformance harness, which reports SKIP. The
 # full 133-check run happens where the game data is; see docs/conformance.md.
@@ -65,5 +65,32 @@ jobs:
         run: cmake --build build-linux --target selftest
       - name: Selftest
         run: build-linux/selftest
+      - name: Conformance (skips without game data)
+        run: python3 tools/conformance.py
+
+  # The same again on macOS, Apple clang and Homebrew's SDL2
+  macos:
+    runs-on: macos-15
+    env:
+      PCRECOMP_REF: 1dfdaef3a51c670e5931b0e5ef1a3b6e6cd9383e  # as above
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: sp00nznet/pcrecomp
+          ref: ${{ env.PCRECOMP_REF }}
+          path: _pcrecomp
+      - name: Packages
+        run: brew install pkgconf sdl2
+      - name: Lint (shell)
+        run: bash -n setup.sh && sh -n build-linux.sh && sh -n build-macos.sh && sh -n epicpinball-config.sh
+      - name: Configure
+        run: cmake -B build-macos -DCMAKE_BUILD_TYPE=Release "-DPCRECOMP_HOME=${{ github.workspace }}/_pcrecomp"
+      - name: Build selftest
+        run: cmake --build build-macos --target selftest
+      - name: Selftest
+        run: build-macos/selftest
+      - name: Settings tool builds
+        run: cmake --build build-macos --target epicpinball-config
       - name: Conformance (skips without game data)
         run: python3 tools/conformance.py

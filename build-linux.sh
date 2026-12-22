@@ -1,5 +1,6 @@
 #!/bin/sh
-# Configure and build the native Linux program, build-linux/epicpinball: the
+# Configure and build the native Linux program, build-linux/epicpinball (on
+# macOS, build-macos/epicpinball): the
 # lifted C (work/gen) on the DOS machine in src/, with SDL2 for the window,
 # sound and pad. setup.sh does this and the lift; this rebuilds after a change.
 #
@@ -9,8 +10,10 @@
 # and the toolkit: PCRECOMP_HOME, else ../pcrecomp.
 set -e
 cd "$(dirname "$0")"
-cmake -B build-linux -DCMAKE_BUILD_TYPE=Release
-cmake --build build-linux -j "$(nproc)"
+BUILD=build-linux
+[ "$(uname)" = Darwin ] && BUILD=build-macos
+cmake -B $BUILD -DCMAKE_BUILD_TYPE=Release
+cmake --build $BUILD -j "$(nproc 2>/dev/null || sysctl -n hw.ncpu)"
 # where the tables keep what cabinet feedback and the analog plunger use
 if [ -d work/gen/ep1 ] && [ -d original ]; then
     python3 tools/feedback_map.py || echo "build-linux.sh: no feedback map; the game itself is fine" >&2

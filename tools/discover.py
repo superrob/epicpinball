@@ -55,9 +55,9 @@ def main():
         if os.name == 'nt':
             step(['cmake', '-B', 'build'], 'configure')
             step(['cmake', '--build', 'build', '--config', 'Release', '--', '-m'], 'build')
-        else:                          # Linux: build-linux/epicpinball (build-linux.sh)
-            step(['cmake', '-B', 'build-linux', '-DCMAKE_BUILD_TYPE=Release'], 'configure')
-            step(['cmake', '--build', 'build-linux', '-j', str(os.cpu_count() or 4)], 'build')
+        else:                          # build-linux/ or build-macos/ (build-linux.sh)
+            step(['cmake', '-B', conformance.BUILD, '-DCMAKE_BUILD_TYPE=Release'], 'configure')
+            step(['cmake', '--build', conformance.BUILD, '-j', str(os.cpu_count() or 4)], 'build')
         before = state()
         out = os.path.join(ROOT, 'work', 'discover')
         os.makedirs(out, exist_ok=True)

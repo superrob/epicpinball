@@ -8,10 +8,11 @@ py tools/conformance.py --update   # record the current count as the new baselin
 Current figure (2026-12-01, Linux): **193/193.** The whole run takes under two minutes:
 headless time is deterministic and runs far faster than real time
 ([architecture](architecture.md#time)). Frames, audio and logs of the last run
-stay in `work/conformance/` to explain any FAIL.
+stay in `work/conformance/` to explain any FAIL. On macOS (Apple Silicon, 2026-12-22):
+193/193, the HD checks run with `work/hd/venv/bin/python`.
 
-It runs `build\Release\epicpinball.exe` on Windows and `build-linux/epicpinball`
-on Linux (`python3 tools/conformance.py`), or whatever `EPIC_EXE` names. The
+It runs `build\Release\epicpinball.exe` on Windows, `build-linux/epicpinball`
+on Linux and `build-macos/epicpinball` on macOS (`python3 tools/conformance.py`), or whatever `EPIC_EXE` names. The
 two builds' frames matched bit for bit when last compared (2026-10-22): the
 lifted C and the machine are the same code under either compiler. The 11 cabinet checks and the 8 backbox
 checks are Linux only; Windows prints them as skipped and does not count them against the baseline. The 18

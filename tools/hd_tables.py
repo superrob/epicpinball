@@ -60,10 +60,12 @@ Real-ESRGAN needs a Python with torch and spandrel, and the model:
 
     python3 -m venv work/hd/venv
     work/hd/venv/bin/pip install --index-url https://download.pytorch.org/whl/cpu \\
-        --extra-index-url https://pypi.org/simple torch spandrel numpy pillow
+        --extra-index-url https://pypi.org/simple torch spandrel numpy pillow packaging
     curl -L -o work/hd/RealESRGAN_x4plus_anime_6B.pth \\
         https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.2.4/RealESRGAN_x4plus_anime_6B.pth
     work/hd/venv/bin/python tools/hd_tables.py
+
+(On macOS, leave out the two index options: pip's own torch is the one.)
 
 (about 250 MB to download, 1.1 GB installed; BSD 3-Clause, Xintao Wang.) It
 runs on the CPU, some three seconds a page. The model is checked by its

@@ -147,11 +147,24 @@ static void shut(int *fd)
 static void shut_to(void) { shut(&to); }
 static void shut_from(void) { shut(&from); }
 
+/* pipe2(fd, O_CLOEXEC), which macOS has not */
+static int cloexec_pipe(int fd[2])
+{
+#ifdef __APPLE__
+    if (pipe(fd)) return -1;
+    fcntl(fd[0], F_SETFD, FD_CLOEXEC);
+    fcntl(fd[1], F_SETFD, FD_CLOEXEC);
+    return 0;
+#else
+    return pipe2(fd, O_CLOEXEC);
+#endif
+}
+
 static int spawn(char **argv)
 {
     int down[2], up[2];
-    if (pipe2(down, O_CLOEXEC)) return 0;
-    if (pipe2(up, O_CLOEXEC)) { close(down[0]); close(down[1]); return 0; }
+    if (cloexec_pipe(down)) return 0;
+    if (cloexec_pipe(up)) { close(down[0]); close(down[1]); return 0; }
     posix_spawn_file_actions_t fa;
     posix_spawnattr_t at;
     sigset_t s;
