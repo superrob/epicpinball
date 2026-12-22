@@ -383,7 +383,7 @@ void scene3d_hold(Pose3d *p, int on)
     holding = on;
 }
 
-#define FLIP_STATES 9                 /* a flipper's place, 0 to this */
+#define FLIP_STATES 9                 /* a flipper's place in the game: this at rest, 0 fully up */
 
 const Scene3d *scene3d_now(Pose3d *p)
 {
@@ -400,7 +400,7 @@ const Scene3d *scene3d_now(Pose3d *p)
         const uint8_t *d = g_cpu.mem + ds;
         for (int i = 0; i < cur->nflip; i++) {
             const int at = rd16(d, i & 1 ? m->flip_r : m->flip_l);
-            p->flip[i] = cur->flip[i][2] + cur->flip[i][3] * (at > FLIP_STATES ? FLIP_STATES : at) / FLIP_STATES;
+            p->flip[i] = cur->flip[i][2] + cur->flip[i][3] * (at > FLIP_STATES ? 0 : FLIP_STATES - at) / FLIP_STATES;
         }
         if (m->pull) p->pull = (float)((int16_t)rd16(d, m->pull) >> m->pull_shift);
         BallAt b[MOTION_BALLS];
