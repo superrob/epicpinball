@@ -284,6 +284,7 @@ epicpinball [options] [-- arguments for PINBALL.EXE]
 | **F6** | with `--cabinet`: turn the playfield 90° clockwise |
 | **F7** | whole table / scrolling view |
 | **F8** | with `--3d`: the room's light, 100, 75, 50, 25% |
+| **PageUp / PageDown**, mouse drag | with `--3d` in a window: the camera higher or lower |
 | **F9** | colour: natural / vivid |
 | **F10**, right-click | settings menu |
 | **F11**, **Alt+Enter** | fullscreen |
@@ -312,6 +313,7 @@ actions ([docs](docs/cabinet-feedback.md#keys-and-buttons)).
 | `--hd` | a table's page at four times its size, in `--cabinet` and the whole table: build the pages first, `tools/hd_tables.py` ([docs](docs/remaster.md#hd-tables)) |
 | `--fps`, `--fps-rate N` | with `--hd`: as many pictures a second as the display shows (or N), the ball in each where it is at that moment ([docs](docs/remaster.md#the-displays-frame-rate)) |
 | `--3d` | tables 1 and 2 as lit 3D scenes (Linux): build it first, `tools/table3d.py` ([docs](docs/3d.md)) |
+| `--camera N` | with `--3d` in a window: the camera's angle above the playfield, 25 to 90 degrees (`[display] camera_angle`; default 44) |
 | `--room-light N` | with `--3d`: the room's light in percent, 10 to 150 (`[display] room_light`; F8) |
 | `--eye UP,BACK` | with `--3d --cabinet`: where the player's eyes are, in percent of the table's length (`[cabinet] eye_height`, `eye_distance`; default 100,60) |
 | `--setup` | SETUP.EXE, the game's own sound-card menu, in a window: what it saves goes to the save folder |

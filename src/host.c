@@ -69,6 +69,7 @@ static int hd_view;                    /* --hd: the frame is a table's page, and
 /* --3d: the table on screen as a scene, as it stood when last asked; NULL: the frame is shown, flat */
 static const Scene3d *scene;
 static Pose3d pose;
+static float camera = GL3D_TILT;       /* the desktop's, degrees above the playfield */
 static int room = 100, eye_up = 100, eye_back = 60;     /* its room's light; a cabinet's eyes (Gl3dHow), in percent */
 static uint32_t hud_px[GL3D_HUD * GL3D_HUD];           /* the nudge indicator, laid over it */
 static int hud_up;
@@ -243,7 +244,7 @@ static void compose_hud(void)
 /* How a scene is */
 static Gl3dHow scene_how(void)
 {
-    const Gl3dHow h = { S.look, room / 100.0f, holding, g_opt.cabinet, S.rot, S.stretch, eye_up / 100.0f, eye_back / 100.0f, hud_up ? hud_px : NULL };
+    const Gl3dHow h = { S.look, room / 100.0f, holding, g_opt.cabinet, S.rot, S.stretch, eye_up / 100.0f, eye_back / 100.0f, hud_up ? hud_px : NULL, camera };
     return h;
 }
 
@@ -533,6 +534,14 @@ int host_parse_light(const char *s)
     return sscanf(s, "%d%c", &v, &over) == 1 && v >= 10 && v <= 150 ? v : 0;
 }
 
+/* --camera's degrees, or 0 */
+int host_parse_camera(const char *s)
+{
+    char over;
+    int v;
+    return sscanf(s, "%d%c", &v, &over) == 1 && v >= GL3D_TILT_MIN && v <= GL3D_TILT_MAX ? v : 0;
+}
+
 int host_parse_eye(const char *s, int *up, int *back)
 {
     char over;
@@ -551,7 +560,9 @@ static void scene_settings(void)
         const size_t n = strlen(both);
         snprintf(both + n, sizeof both - n, "%s", ini_get(ini, "cabinet", "eye_distance", "60", v, sizeof v));
         if (host_parse_eye(both, &u, &b)) { eye_up = u; eye_back = b; }
+        if ((u = host_parse_camera(ini_get(ini, "display", "camera_angle", "44", v, sizeof v))) != 0) camera = (float)u;
     }
+    if (g_opt.camera) camera = (float)host_parse_camera(g_opt.camera);
     if (g_opt.room_light) room = host_parse_light(g_opt.room_light);
     if (g_opt.eye) host_parse_eye(g_opt.eye, &eye_up, &eye_back);
 }
@@ -1389,11 +1400,30 @@ static void set_fullscreen(int on)
 
 static void board_aside(int aside);
 
+/* --3d's camera, in a window: `by` degrees higher; kept: written to the ini, as F8's light is. A cabinet's
+ * view is from the player's own eyes ([cabinet] eye_*), not this. */
+static void camera_turn(float by)
+{
+    camera += by;
+    camera = camera < GL3D_TILT_MIN ? GL3D_TILT_MIN : camera > GL3D_TILT_MAX ? GL3D_TILT_MAX : camera;
+    g_opt.camera = NULL;
+}
+
+static void camera_keep(void)
+{
+    char v[8];
+    camera = (float)(int)(camera + 0.5f);
+    snprintf(v, sizeof v, "%d", (int)camera);
+    if (*ini) ini_set(ini, "display", "camera_angle", v);
+}
+
 /* SDL has no popup menus: the settings and keys, with buttons for what no key does */
 static void menu(void)
 {
-    char msg[420], view[120], full[40] = "", light[40] = "";
+    char msg[520], view[120], full[40] = "", light[120] = "";
     if (g_opt.scene) snprintf(light, sizeof light, "Room light: %d%% (F8)\n", room);
+    if (g_opt.scene && !g_opt.cabinet)
+        snprintf(light, sizeof light, "Room light: %d%% (F8)\nCamera angle: %d degrees (drag, PageUp/Down)\n", room, (int)(camera + 0.5f));
     if (g_opt.cabinet)
         snprintf(view, sizeof view, "Playfield turned: %d degrees (F6)\nPlayfield stretched: %s (F5)", S.rot * 90,
                  S.stretch ? "on" : "off");
@@ -1457,6 +1487,10 @@ static void key(const SDL_KeyboardEvent *k)
         return;
     }
     if (g_opt.scene && s == SDL_SCANCODE_F8) { if (!up && !k->repeat) command(ID_ROOM); return; }
+    if (g_opt.scene && !g_opt.cabinet && (s == SDL_SCANCODE_PAGEUP || s == SDL_SCANCODE_PAGEDOWN)) {
+        if (!up) { camera_turn(s == SDL_SCANCODE_PAGEUP ? 2.0f : -2.0f); camera_keep(); }    /* held: it goes on */
+        return;
+    }
     if (s == SDL_SCANCODE_F7 || (s >= SDL_SCANCODE_F9 && s <= SDL_SCANCODE_F12)) {
         if (up || k->repeat) return;
         if (s == SDL_SCANCODE_F7) command(ID_WHOLE);
@@ -1829,11 +1863,18 @@ static int window_front(void)
 /* Events and the pad */
 static void window_events(void)
 {
+    static int dragged;                            /* the camera, by the mouse: written when the button is let go */
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
         if (e.type == SDL_QUIT) quit_req = 1;
         else if (e.type == SDL_KEYDOWN || e.type == SDL_KEYUP) key(&e.key);
         else if (e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_RIGHT) menu();
+        else if (g_opt.scene && !g_opt.cabinet && e.type == SDL_MOUSEMOTION && (e.motion.state & SDL_BUTTON_LMASK)
+                 && e.motion.windowID == SDL_GetWindowID(wnd)) {
+            camera_turn(e.motion.yrel * 0.15f);    /* pulled down, the table tips towards the player: seen from higher */
+            dragged = 1;
+        }
+        else if (dragged && e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_LEFT) { dragged = 0; camera_keep(); }
         else if (e.type == SDL_WINDOWEVENT) {
             if (g_opt.cabinet) cabinet_event(&e.window);
             else if (board.wnd && e.window.windowID == SDL_GetWindowID(board.wnd)) {

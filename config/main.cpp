@@ -333,6 +333,7 @@ struct Settings {
     int rotation = 0, stretch = 0, display = 0;
     int bb_display = -1, bb_scale = 0;               /* -1: the first display that is not the playfield's; sharp */
     int room = 100, eye_up = 100, eye_back = 60;     /* --3d: the room's light; a cabinet's eyes, all percent */
+    int camera = 44;                                 /* --3d on a desktop: degrees above the playfield */
     int dmd_display = -1;                            /* -1: the DMD in a window; else filling that display */
     float fx = 4, roll = 4;
     std::vector<int> keys[KEY_ACTIONS];
@@ -383,6 +384,7 @@ static std::vector<Entry> entries(const Settings &s)
     E(g_ini, "display", "scale", k_scales[s.scale]);
     E(g_ini, "display", "look", s.vivid ? "vivid" : "natural");
     E(g_ini, "display", "room_light", std::to_string(s.room));
+    E(g_ini, "display", "camera_angle", std::to_string(s.camera));
     E(g_ini, "display", "bars", s.black_bars ? "black" : "blur");
     E(g_ini, "display", "whole_table", s.whole ? "1" : "0");
     E(g_ini, "display", "fullscreen", s.fullscreen ? "1" : "0");
@@ -438,6 +440,7 @@ static Settings load()
     for (int i = 0; i < 5; i++) if (!strcasecmp(sc.c_str(), k_scales[i])) s.scale = i;
     s.vivid = !strcasecmp(get(g_ini, "display", "look", "natural").c_str(), "vivid");
     s.room = std::clamp(atoi(get(g_ini, "display", "room_light", "100").c_str()), 10, 150);
+    s.camera = std::clamp(atoi(get(g_ini, "display", "camera_angle", "44").c_str()), 25, 90);
     s.eye_up = std::clamp(atoi(get(g_ini, "cabinet", "eye_height", "100").c_str()), 50, 400);
     s.eye_back = std::clamp(atoi(get(g_ini, "cabinet", "eye_distance", "60").c_str()), 0, 300);
     s.black_bars = !strcasecmp(get(g_ini, "display", "bars", "blur").c_str(), "black");
@@ -779,6 +782,12 @@ static void page_modes()
     ImGui::SetNextItemWidth(260);
     ImGui::SliderInt("Room light (F8)", &g_s.room, 10, 150, "%d%%", ImGuiSliderFlags_AlwaysClamp);
     help("Less, and the table's lamps do more. A running game takes it when its window next comes to the front.");
+    if (!cab) {
+        ImGui::SetNextItemWidth(260);
+        ImGui::SliderInt("Camera angle", &g_s.camera, 25, 90, "%d deg", ImGuiSliderFlags_AlwaysClamp);
+        help("How high the camera looks from, above the playfield: 90 is straight down. In the game, drag with the "
+             "mouse, or use PageUp and PageDown.");
+    }
     if (cab) {
         ImGui::SetNextItemWidth(260);
         ImGui::SliderInt("Eyes above the display", &g_s.eye_up, 50, 400, "%d%%", ImGuiSliderFlags_AlwaysClamp);

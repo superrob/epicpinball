@@ -50,6 +50,8 @@
  *                     builds of your copy, work/3d/ (tables 1, 2 so far; Linux). With --cabinet: as
  *                     seen through the display by a player at its foot (docs/3d.md)
  *   --room-light N    with --3d, the room's light in percent, 10 to 150 (F8 steps through it)
+ *   --camera N        with --3d in a window, the camera's height as an angle above the playfield, 25 to 90
+ *                     degrees (44; drag with the mouse, or PageUp and PageDown)
  *   --eye UP,BACK     with --3d --cabinet, where the player's eyes are: over the display, and in
  *                     front of the table's foot, in percent of the table's length (100,60)
  *   --no-cabinet, --no-backbox, --no-hd, --no-3d, --no-fps, --no-dmd, --no-dmd-device, --no-ssf, --no-dof
@@ -123,6 +125,7 @@ extern int g_exit_code;
 void host_snapshot(const char *path);
 int host_parse_turn(const char *s);
 int host_parse_light(const char *s);
+int host_parse_camera(const char *s);
 int host_parse_eye(const char *s, int *up, int *back);
 int pad_list(double seconds);
 int host_parse_place(const char *s, RECT *r);
@@ -256,6 +259,10 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--room-light") && v) {
             if (!host_parse_light(v)) { fprintf(stderr, "--room-light: percent, 10 to 150, not %s\n", v); return 2; }
             g_opt.room_light = v; i++;
+        }
+        else if (!strcmp(a, "--camera") && v) {
+            if (!host_parse_camera(v)) { fprintf(stderr, "--camera: degrees above the playfield, 25 to 90, not %s\n", v); return 2; }
+            g_opt.camera = v; i++;
         }
         else if (!strcmp(a, "--eye") && v) {
             int up, back;

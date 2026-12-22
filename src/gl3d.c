@@ -780,7 +780,10 @@ static int picture(const Scene3d *s, const Pose3d *p, const Gl3dFlat *board, con
         at[0] = floorf((W - at[2]) / 2); at[1] = H - at[3] - floorf(H * 0.012f);
         roof = 2 * (at[1] - H * 0.012f) / H - 1;
     }
-    float eye[3] = { s->w / 2.0f, s->h + 291.0f, 455 }, fwd[3] = { 0, -472, -455 }, up[3] = { 0, 0, 1 };
+    /* the desktop's camera: on a circle round a point of the floor below the middle, as high as asked for;
+     * fitted() then sizes the picture, so only the angle is the player's */
+    const float a = how->tilt * 3.14159265f / 180, ca = cosf(a), sa = sinf(a), far = 656;
+    float eye[3] = { s->w / 2.0f, s->h - 181.0f + far * ca, far * sa }, fwd[3] = { 0, -ca, -sa }, up[3] = { 0, -sa, ca };
     Mat view;
     if (top) {
         const float e[3] = { s->w / 2.0f, s->h / 2.0f, 1000 }, f[3] = { 0, 0, -1 }, q[3] = { 0, -1, 0 };

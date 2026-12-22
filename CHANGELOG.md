@@ -7,6 +7,9 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **The 3D table's camera angle**, in a window: drag with the mouse or press
+  PageUp and PageDown, from 25 degrees above the playfield to straight down
+  (`--camera N`, `[display] camera_angle`, a slider in the settings tool).
 - **A 3D table** (`--3d`; `3d` in `[modes]`; tables 1 and 2 so far,
   Linux, optional): the same game, drawn as a lit 3D scene that `tools/table3d.py`
   builds from your copy, in the upscaled art with `--hd`. In a cabinet it is

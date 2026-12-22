@@ -17,7 +17,11 @@ typedef struct {
     int cabinet, turn, stretch;                    /* turn: quarter turns clockwise; stretch: it fills the display, out of shape */
     float up, back;                                /* a cabinet's eyes: over the display, and in front of the table's foot, in lengths of the table */
     const uint32_t *hud;                           /* laid in the upper right corner: GL3D_HUD square, premultiplied; NULL none */
+    float tilt;                                    /* the desktop's camera: degrees above the playfield, GL3D_TILT_MIN to _MAX */
 } Gl3dHow;
+#define GL3D_TILT 44                               /* as built */
+#define GL3D_TILT_MIN 25
+#define GL3D_TILT_MAX 90
 #define GL3D_HUD 128
 
 /* Into `window` (an SDL_Window *) from here on; 0 and says why when it
