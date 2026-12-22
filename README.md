@@ -40,7 +40,7 @@ conformance harness passes 154/154 on Linux.**
 | Dot-matrix scoreboard (the VGA split screen) | ✅ |
 | Music and effects: Sound Blaster 16, 8-bit stereo, 22 kHz | ✅ measured and listened to, see below |
 | Windowed play at real speed | ✅ |
-| macOS, natively (Apple clang, SDL2), desktop play only | 193/193 conformance on an Apple Silicon Mac (macOS 26); the game's window, DMD window, HD and the settings tool seen drawing; not yet played by hand |
+| macOS, natively (Apple clang, SDL2), desktop play only | 193/193 conformance on an Apple Silicon Mac (macOS 26); played on that Mac, table 1's 3D version too |
 | Linux, natively (gcc, SDL2) | ✅ played on a real Linux desktop and a cabinet; 154/154 conformance on Arch (133/133 on Debian 13, before cabinet mode) |
 | Gamepad (XInput, `controller.ini`, GOG's DOSBox mapping by default) | implemented, untested on a real pad |
 | `SETUP.EXE`, the sound-card menu (`--setup`, or the settings tool's *Choose with SETUP*), and its Instructions (`HELPME.EXE`) | ✅ lifted: every menu and language headless, its `SOUNDCRD.INF`, driver settings and `.INI` byte for byte as the original SETUP writes them (in DOSBox-X, for every card); the Sound Blaster (mono, Pro, 16, clone, any port, IRQ, DMA and quality), PC Speaker (the tables' effects on it, no music) and No Sound play; Gravis Ultrasound (a GF1 model: its voices, card memory, timers and IRQs, at any port, IRQ and DMA) plays too, and the Pro Audio Spectrum (its PCM, with MVSOUND.SYS's answers). At PINBALL's start its `-cd` check is still answered, not run |
@@ -257,7 +257,8 @@ F-keys need **Fn** (unless the system is set to use them as standard keys),
 F11 is the system's *Show Desktop*, so go fullscreen with **Option+Return**,
 and there is no PrtSc key.
 
-`--3d` ([docs](docs/3d.md)) draws table 1 in a window too; build its scene
+`--3d` ([docs](docs/3d.md)) works in a window too, and table 1 has been played
+in it; build its scene
 with `work/hd/venv/bin/python tools/table3d.py 1 2` (it needs numpy and
 Pillow). Its conformance checks need OpenGL without a display, which macOS has
 not, so they are skipped there.

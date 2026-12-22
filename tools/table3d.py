@@ -255,7 +255,13 @@ def read_page(page, spec):
     slings = np.zeros(shape, bool)                      # their rubbers
     for s in spec['slings']:
         slings |= rects(shape, [s['rect']]) & ~plastic & ~MAT['sling_floor'][under]
-    return dict(bars=bars, mesh=plates & ~grow(~plates, 3) & ~holes, wires=wires, under=under, plastic=plastic, holes=holes, outside=outside, flippers=flips, bumpers=bumpers,
+    slingplates = np.zeros(shape, bool)                 # built from their outlines, not from the page's pixels
+    for s in spec['slings']:
+        if 'plate' in s:
+            q = polygon(shape, s['plate'])
+            slingplates |= q
+            plastic &= ~grow(q, 2.5)
+    return dict(slingplates=slingplates, bars=bars, mesh=plates & ~grow(~plates, 3) & ~holes, wires=wires, under=under, plastic=plastic, holes=holes, outside=outside, flippers=flips, bumpers=bumpers,
                 posts=posts, slings=slings, decks=decks, pads=pads)
 
 
@@ -263,7 +269,7 @@ def art(page, spec, m, under, lamps):
     """The layers' pages, the painted light out: `page`, and it with no wires
     over it; lamps: the pixels that are not always the same. -> the floor, the tops, the ramps' floors"""
     plain = MAT['floor']
-    raised = m['plastic'] | m['bars'] | m['flippers'] | m['bumpers'] | m['posts'] | m['slings']
+    raised = m['slingplates'] | m['plastic'] | m['bars'] | m['flippers'] | m['bumpers'] | m['posts'] | m['slings']
     for q in m['pads']:
         raised = raised | q
     floor = np.where(raised | m['decks'], plain, under).astype(np.uint8)
@@ -298,7 +304,7 @@ def art(page, spec, m, under, lamps):
 def shade(m, spec):
     """How much of the light from all round reaches each pixel of the floor,
     past what stands on it: 0 to 1"""
-    high = np.where(m['plastic'], spec['plastic']['height'], 0).astype(np.float32)
+    high = np.where(m['plastic'] | m['slingplates'], spec['plastic']['height'], 0).astype(np.float32)
     for k in ('bumpers', 'posts'):
         for b in spec[k]:
             high = np.maximum(high, discs(high.shape, [b['at'] + [b['r']]]) * b['height'])
@@ -344,6 +350,7 @@ class Mesh:
     def __init__(self, layer, entry=0, rough=0.4, metal=0.0, coat=0.0, part=PART_FIXED, lamp=255, when=0):
         self.layer, self.entry, self.rough, self.metal, self.coat = layer, entry, rough, metal, coat
         self.part, self.lamp, self.when = part, lamp, when      # there only while that lamp's picture is `when` (1: the first of its two)
+        self.shine = 0                                          # in percent: so much brighter than its colour, and alight with it
         self.v, self.n, self.t, self.f, self.at = [], [], [], [], 0
 
     def add(self, v, n, f, uv=None):
@@ -483,6 +490,131 @@ def lathe(mesh, at, profile, n=40):
     mesh.add(v, nn, f)
 
 
+def lumps(p, cell):
+    """Smooth noise at the points p, -1 to 1, a lump every `cell`; the same at the same place in every build"""
+    q = np.asarray(p, float) / cell
+    i = np.floor(q).astype(np.int64)
+    f = q - i
+    f = f * f * (3 - 2 * f)
+    out = np.zeros(len(q))
+    for c in range(8):
+        d = np.array([c & 1, c >> 1 & 1, c >> 2 & 1])
+        k = ((i + d) * np.array([73856093, 19349663, 83492791])).sum(1) & 0x7fffffff
+        k = ((k ^ (k >> 13)) * 1274126177) & 0x7fffffff
+        out += (k % 1000 / 499.5 - 1) * np.prod(np.where(d, f, 1 - f), 1)
+    return out
+
+
+def rough_lathe(parts, at, profile, amp, cell, n=120, step=0.7):
+    """lathe(), its surface knocked about by up to `amp`. parts: (mesh, from which point of the profile on),
+    so that two meshes meet with no crack"""
+    p = np.array(profile, float)
+    pts, start = [p[0]], [0]                            # the profile cut finely; where each of its points went
+    for a, b in zip(p, p[1:]):
+        m = max(1, int(np.ceil(np.linalg.norm(b - a) / step)))
+        pts += [a + (b - a) * k / m for k in range(1, m + 1)]
+        start.append(len(pts) - 1)
+    pts = np.array(pts)
+    d = np.gradient(pts, axis=0)
+    d /= np.maximum(np.linalg.norm(d, axis=1, keepdims=True), 1e-9)
+    w = np.linspace(0, 2 * np.pi, n, endpoint=False)
+    c, s = np.cos(w), np.sin(w)
+    v = np.stack([at[0] + pts[:, :1] * c, at[1] + pts[:, :1] * s, np.repeat(pts[:, 1:], n, 1)], 2)
+    nn = np.stack([-d[:, 1:] * c, -d[:, 1:] * s, np.repeat(d[:, :1], n, 1)], 2)
+    flat = v.reshape(-1, 3)
+    v = v + nn * (amp * (lumps(flat, cell) + 0.4 * lumps(flat + 31.7, cell * 0.45))).reshape(len(pts), n, 1)
+    # the normals of what it became: across the two ways along it, turned as the smooth one was
+    new = np.cross(np.roll(v, -1, 1) - np.roll(v, 1, 1), np.gradient(v, axis=0))
+    new *= np.sign((new * nn).sum(2, keepdims=True))
+    size = np.linalg.norm(new, axis=2, keepdims=True)
+    nn = np.where(size > 1e-6, new / np.maximum(size, 1e-6), nn)
+    ends = [start[k] for _, k in parts[1:]] + [len(pts) - 1]
+    for (mesh, k), last in zip(parts, ends):
+        first = start[k]
+        rows = last - first + 1
+        f = []
+        for i in range(rows - 1):
+            for j in range(n):
+                q, t = i * n + j, i * n + (j + 1) % n
+                f += [(q, t, t + n), (q, t + n, q + n)]
+        mesh.add(v[first:last + 1].reshape(-1, 3), nn[first:last + 1].reshape(-1, 3), f)
+
+
+def rubber_band(mesh, path, side, z0, z1, thick):
+    """A rubber band along `path` (page points), `side` +1 or -1 for which way is out of what it goes round:
+    upright from z0 to z1, its edges rounded"""
+    path = np.asarray(path, float)
+    d = np.gradient(path, axis=0)
+    d /= np.linalg.norm(d, axis=1, keepdims=True)
+    out = np.stack([d[:, 1], -d[:, 0]], 1) * side
+    q = np.linspace(0, 2 * np.pi, 20, endpoint=False)
+    across = thick / 2 * np.sign(np.cos(q)) * np.abs(np.cos(q)) ** 0.6             # between a box and an oval
+    up = (z1 - z0) / 2 * np.sign(np.sin(q)) * np.abs(np.sin(q)) ** 0.6
+    v = np.concatenate([path[:, None] + out[:, None] * across[None, :, None],
+                        np.broadcast_to((z0 + z1) / 2 + up, (len(path), len(q)))[..., None]], 2)
+    nn = np.concatenate([out[:, None] * (np.cos(q) / thick)[None, :, None],
+                         np.broadcast_to(np.sin(q) / (z1 - z0), (len(path), len(q)))[..., None]], 2)
+    n = len(q)
+    f = [t for i in range(len(path) - 1) for k in range(n)
+         for a, b in (((i * n + k), (i * n + (k + 1) % n)),) for t in ((a, b, b + n), (a, b + n, a + n))]
+    for i in (0, len(path) - 1):                        # its two ends shut
+        f += [(i * n, i * n + k, i * n + k + 1) for k in range(1, n - 1)]
+    mesh.add(v.reshape(-1, 3), nn.reshape(-1, 3), f)
+
+
+def rounded(points, closed, times=2):
+    """A line with its corners cut round (Chaikin's way); an open one keeps its ends"""
+    p = np.asarray(points, float)
+    for _ in range(times):
+        a, b = p, np.roll(p, -1, 0)
+        if not closed:
+            a, b = a[:-1], b[:-1]
+        q = np.stack([.75 * a + .25 * b, .25 * a + .75 * b], 1).reshape(-1, 2)
+        p = q if closed else np.concatenate([p[:1], q, p[-1:]])
+    return p
+
+
+def band_way(plate, spec, thick, kick):
+    """The way of a slingshot's rubber: along its plate's own rounded outline, from `from` on round to `to`,
+    lying against it, its two ends going in under it; `kick` pushes the straight edge `edge` out"""
+    p = rounded(plate, True, 3)
+    p = np.concatenate([a + (b - a) * np.arange(m)[:, None] / m for a, b in zip(p, np.roll(p, -1, 0))
+                        for m in (max(1, int(np.ceil(np.linalg.norm(b - a) / 0.6))),)])
+    i, j = (int(((p - spec[k]) ** 2).sum(1).argmin()) for k in ('from', 'to'))
+    q = p[np.arange(i, j + 1 + (len(p) if j < i else 0)) % len(p)]
+    d = np.gradient(q, axis=0)
+    n = np.stack([d[:, 1], -d[:, 0]], 1)
+    n /= np.linalg.norm(n, axis=1, keepdims=True)
+    n *= np.sign(((q - p.mean(0)) * n).sum(1).mean())
+    along = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(q, axis=0), axis=1))])
+    tuck = np.clip(np.minimum(along, along[-1] - along) / 2.5, 0, 1)        # 0 at an end
+    off = -thick / 2 + (thick - 0.4) * np.sin(tuck * np.pi / 2)             # from inside it to against it
+    a, b = np.array(spec['edge'], float)
+    k = ((q - a) @ (b - a) / ((b - a) ** 2).sum()).clip(0, 1)
+    near = np.linalg.norm(q - a - (b - a) * k[:, None], axis=1) < 3
+    return q + n * (off + kick * np.sin(np.pi * k) * near)[:, None]
+
+
+def prism(mesh, outline, height, bevel):
+    """A plate with a convex outline, its upper edge rounded"""
+    p = rounded(outline, True, 3)
+    mid = p.mean(0)
+    d = np.roll(p, -1, 0) - np.roll(p, 1, 0)
+    out = np.stack([d[:, 1], -d[:, 0]], 1)
+    out /= np.linalg.norm(out, axis=1, keepdims=True)
+    out *= np.sign(((p - mid) * out).sum(1, keepdims=True))
+    n = len(p)
+    turn = np.linspace(0, np.pi / 2, 6)
+    rings = [(0.0, 0.0, 1.0, 0.0)] + [(bevel * (1 - np.cos(q)), height - bevel + bevel * np.sin(q), np.cos(q), np.sin(q)) for q in turn]
+    v = np.concatenate([np.column_stack([p - out * inset, np.full(n, z)]) for inset, z, _, _ in rings])
+    nn = np.concatenate([np.column_stack([out * c, np.full(n, s)]) for _, _, c, s in rings])
+    f = [t for i in range(len(rings) - 1) for k in range(n) for a, b in (((i * n + k), (i * n + (k + 1) % n)),)
+         for t in ((a, b, b + n), (a, b + n, a + n))]
+    mesh.add(v, nn, f)
+    top = np.column_stack([np.vstack([p - out * bevel, mid]), np.full(n + 1, height)])
+    mesh.add(top, np.tile([0.0, 0.0, 1.0], (n + 1, 1)), [(k, (k + 1) % n, n) for k in range(n)])
+
+
 def centre(path, step=1.5):
     """A ramp's centre line. -> points (x, y, z, half width), and how far along each is (0 to 1)"""
     pts, prev = [], None
@@ -526,7 +658,7 @@ def deck(tops, side, mask, p, thick=1.5):
             to.add(np.c_[v[:, :2], v[:, 2] + p[near, 2]], n, f - at, uv)
 
 
-def ramp(r, tops, rail, middle):
+def ramp(r, tops, rail, middle, wall):
     p, s = centre(r['path'])
     t = np.gradient(p[:, :2], axis=0)
     t /= np.linalg.norm(t, axis=1, keepdims=True)
@@ -545,6 +677,17 @@ def ramp(r, tops, rail, middle):
                 o = i * 7 + k
                 f += [(o, o + 1, o + 8), (o, o + 8, o + 7)]
         tops.add(v, nn, f)
+        if r.get('walls'):                              # a side each way, from the floor's edge to a wire on top
+            rise = np.clip((s[on] - a) / 0.03, 0, 1)    # out of nothing at the mouth
+            for k in (-1, 1):
+                top = q[:, 2] + 2.9 + 4.1 * rise
+                for off in (0.0, 1.2):                  # its two faces: the inner and the outer
+                    at = q[:, :2] + m * (q[:, 3:] - 0.6 + off) * k
+                    out = m * k * (1 if off else -1)
+                    wv = np.stack([np.column_stack([at, q[:, 2] + 0.4]), np.column_stack([at, top])], 1).reshape(-1, 3)
+                    wn = np.repeat(np.column_stack([out, np.zeros(len(out))]), 2, 0)
+                    wall.add(wv, wn, [t_ for i in range(len(q) - 1) for t_ in ((2 * i, 2 * i + 1, 2 * i + 3), (2 * i, 2 * i + 3, 2 * i + 2))])
+                tube(rail, np.column_stack([q[:, :2] + m * q[:, 3:] * k, top]), 1.1)
     if not isinstance(r['rails'][0], list):
         a, b = r['rails']
     else:                                               # its two sides', each on its own, and the wire down its middle
@@ -643,6 +786,18 @@ def meshes(page, spec, m):
         nn = np.concatenate([np.c_[-np.cos(w), -np.sin(w), np.zeros(33)]] * 2 + [[[0, 0, 1.0]]])
         well.add(v, nn, [t for k in range(32) for t in ((k, k + 1, k + 34), (k, k + 34, k + 33), (66, 33 + k, 34 + k))])
     for i, s in enumerate(spec['slings']):              # at rest a straight rubber; as it kicks, pushed out
+        if 'plate' in s:                                # a block of its own shape, two screws, the rubber round it
+            side = 1 if s['out'] > 0 else -1
+            plate = M[f'sling{i}'] = Mesh(NONE, PLASTIC, rough=.32, coat=.5)
+            prism(plate, s['plate'], P['height'], P['bevel'])
+            screws = M[f'screw{i}'] = Mesh(NONE, STEEL, rough=.3, metal=.9)
+            for at in s['screws']:
+                lathe(screws, at, [(0, P['height'] + 1.3), (1.4, P['height'] + 1), (2.4, P['height'] + .4), (2.7, P['height'])], 20)
+            for when in (0, 1):
+                r = M[f'rubber{i}{when}'] = Mesh(NONE, WHITE, rough=.6, lamp=s['lamp'], when=when)
+                way = band_way(s['plate'], s['band'], 2.4, 0 if when else abs(s['out']))
+                rubber_band(r, way, side, s['height'] - 3.5, s['height'] + 3, 2.4)
+            continue
         a, b = np.array(s['rubber'], float)
         out = np.array([b[1] - a[1], a[0] - b[0]]) / np.linalg.norm(b - a) * s['out']
         for when in (0, 1):
@@ -652,10 +807,23 @@ def meshes(page, spec, m):
                 lathe(r, p, [(0, s['height'] + 2), (2.4, s['height'] + 2), (2.6, 0)], 16)
     for b in spec['bars']:
         tube(rail, [np.append(np.array(b['from'], float) * (1 - k) + np.array(b['to'], float) * k, b['z']) for k in np.linspace(0, 1, 6)], b['r'], 14)
-    for b in spec['bumpers']:
+    for i, b in enumerate(spec['bumpers']):
         r, z = b['r'], b['height']
-        lathe(bumper, b['at'], [(0, z), (r * .45, z), (r * .52, z - .8), (r * .56, z - 3), (r * .8, z - 5), (r * .95, z - 8), (r, z - 10.5), (r * .97, z - 12),
-                                (r * .7, z - 12.5), (r * .66, 3), (r * .95, 1.5), (r, 0)])
+        body = [(r * .56, z - 3), (r * .8, z - 5), (r * .95, z - 8), (r, z - 10.5), (r * .97, z - 12), (r * .7, z - 12.5), (r * .66, 3),
+                (r * .95, 1.5), (r, 0)]
+        if b.get('drawn'):                              # the page's drawing over all of it
+            lathe(bumper, b['at'], [(0, z), (r * .45, z), (r * .52, z - .8)] + body)
+            continue
+        # the drawing on the flat of the cap only: down a side it is pulled into teeth. Its metal is beaten,
+        # as the art has it
+        profile = [(0, z), (r * .41, z), (r * .48, z - .2), (r * .53, z - 1.2)] + body
+        # round the cap: one body while the bumper is at rest, another, alight, while the game draws it hit (the
+        # lamp then 0: its brighter picture)
+        lit = 'lit' in b
+        for when in ((0, 1) if lit else (0,)):
+            cap = M[f'cap{i}{when}'] = Mesh(NONE, MAT['skirt'], rough=.35, metal=.5, lamp=b['lit'][0] if lit else 255, when=when)
+            cap.shine = b['lit'][1] if lit and when == 0 else 0
+            rough_lathe([(bumper if when == 0 else Mesh(TOPS), 0), (cap, 1)], b['at'], profile, b.get('rough', 0.55), 3.6)
     for b in spec['posts']:
         lathe(post, b['at'], [(0, b['height']), (b['r'] * .8, b['height']), (b['r'], b['height'] - 1), (b['r'], 0)], 20)
     for d in spec['domes']:
@@ -684,9 +852,10 @@ def meshes(page, spec, m):
             r = M[f'kick{i}{when}'] = Mesh(NONE, STEEL, rough=.25, metal=.9, lamp=k['lamp'], when=when)
             tube(r, [(k['x'], y, 6) for y in np.linspace(k['y'][when], h - 6, 4)], 2.2, 12)
     middle = M['middle'] = Mesh(NONE, MAT['middle'], rough=.35, metal=.4, coat=.3)
-    paths = [ramp(r, ramp_, rail, middle) for r in spec['ramps']]
+    wall = M['walls'] = Mesh(NONE, STEEL, rough=.35, metal=.5, coat=.3)
+    paths = [ramp(r, ramp_, rail, middle, wall) for r in spec['ramps']]
     for w in spec['wires']:                             # straight from point to point, or bent (centre)
-        tube(middle if w.get('middle') else rail, w['points'] if 'points' in w else centre(w['path'])[0][:, :3], w['r'])
+        tube(wall if w.get('steel') else middle if w.get('middle') else rail, w['points'] if 'points' in w else centre(w['path'])[0][:, :3], w['r'])
     lip = M['lip'] = Mesh(NONE, MAT['colour'], rough=.35, coat=.4)
     for d in spec.get('decks', []):
         deck(ramp_, lip, m['decks'] & polygon(page.shape, d['area']), centre(d['path'])[0])
@@ -708,7 +877,7 @@ def outline_error(m):
     solid = MAT['solid'][m['under']] & ~m['bars'] & ~m['bumpers'] & ~m['decks']
     for q in m['pads']:
         solid &= ~q
-    return float((solid & ~grow(m['plastic'], 1)).sum() / max(1, solid.sum()))
+    return float((solid & ~grow(m['plastic'] | m['slingplates'], 1)).sum() / max(1, solid.sum()))
 
 
 def mixed(page, pal, n, scaler, tmp):
@@ -738,7 +907,7 @@ def write(path, n, S, spec, pages, layers, ao, rect, shape, paths):
         raw += struct.pack('<4fI', *r['enter'], len(q)) + q[:, :3].astype('<f4').tobytes()
     for x in shape.values():
         v, nn, t, f = x.arrays()
-        raw += struct.pack('<5B3x3f2I', x.part, x.layer, x.entry, x.lamp, x.when, x.rough, x.metal, x.coat, len(v), len(f))
+        raw += struct.pack('<6B2x3f2I', x.part, x.layer, x.entry, x.lamp, x.when, x.shine, x.rough, x.metal, x.coat, len(v), len(f))
         raw += np.concatenate([v, nn, t], 1).astype('<f4').tobytes() + f.astype('<u4').tobytes()
     with open(path, 'wb') as f:
         f.write(b'EP3D' + struct.pack('<III', 1, len(raw), zlib.adler32(raw)) + zlib.compress(raw, 6))
@@ -748,6 +917,7 @@ def as_drawn(m, spec, floor, pages):
     """Where the scene from straight above is the game's own page (floor: its
     two states): the floor where nothing stands on it and nothing was taken out of it"""
     same = (floor[0] == pages[0]) & (floor[1] == pages[1]) & ~m['outside'] & ~m['flippers'] & ~m['bumpers'] & ~m['posts'] & ~m['slings'] & ~m['bars']
+    same &= ~grow(m['slingplates'], 3)
     same &= ~grow(m['plastic'], 1.5) & ~grow(m['holes'], 1) & ~grow(m['decks'], 1.5)
     for q in m['pads']:
         same &= ~grow(q, 1.5)
@@ -813,6 +983,16 @@ def build(n, scaler, OUT=OUT):
                 q[..., 3] = there.astype(np.uint8)
             layers.append(q)
             look.append(layer)
+    colours = pal.reshape(-1, 3).astype(float) / 255
+    for b in spec['bumpers']:                           # its lamp, and how much brighter the game draws it hit
+        for k, (x, y, rw, rh) in enumerate(rect):
+            if not b.get('drawn') and x <= b['at'][0] < x + rw and y <= b['at'][1] < y + rh and rw >= 1.6 * b['r']:
+                yy, xx = np.mgrid[:pages[0].shape[0], :pages[0].shape[1]] + 0.5
+                top = np.hypot(xx - b['at'][0], yy - b['at'][1]) <= b['r'] * .41
+                on, off = ((colours[p[top]] ** 2.2).mean() for p in pages)
+                if on > off:
+                    b['lit'] = (k, min(255, int(round((on / off - 1) * 100))))
+                break
     shape, paths = meshes(flat[0], spec, m)
     read = np.zeros(flat[0].shape + (3,), np.uint8) + 40
     for k, col in (('outside', (0, 0, 0)), ('plastic', (230, 170, 20)), ('holes', (255, 0, 0)), ('bars', (0, 255, 255)), ('flippers', (120, 120, 255)),

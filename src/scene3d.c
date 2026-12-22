@@ -30,7 +30,7 @@
  *   the flippers: x, y, rest, sweep (floats); the plunger: four floats
  *   the balls in holes: lamp, when (16 bits), x, y, z (floats)
  *   the ramps: four floats, n (32 bits), n times x, y, z
- *   the meshes: part, layer, entry, lamp, when, and three of nothing (bytes),
+ *   the meshes: part, layer, entry, lamp, when, shine, and two of nothing (bytes),
  *     roughness, metal, coat (floats), vertices, triangles (32 bits), then
  *     eight floats a vertex and three 32-bit numbers a triangle
  */
@@ -147,7 +147,7 @@ Scene3d *scene3d_open(const uint8_t *file, size_t len, const char **why)
         for (int i = 0; i < s->nmesh; i++) {
             S3Mesh *m = &s->mesh[i];
             const uint8_t *b5 = take(&in, 8);
-            m->part = b5[0]; m->layer = b5[1]; m->entry = b5[2]; m->lamp = b5[3]; m->when = b5[4];
+            m->part = b5[0]; m->layer = b5[1]; m->entry = b5[2]; m->lamp = b5[3]; m->when = b5[4]; m->shine = b5[5];
             m->rough = f32(&in); m->metal = f32(&in); m->coat = f32(&in);
             const uint32_t v = u32(&in), f = u32(&in);
             if (in.bad || v > 4000000 || f > 4000000 || (m->layer >= S3_LAYERS && m->layer != S3_NONE)

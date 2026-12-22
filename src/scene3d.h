@@ -16,6 +16,7 @@ enum { S3_FIXED, S3_FLIP, S3_PLUNGER = 9 };                       /* what moves 
 
 typedef struct {
     uint8_t part, layer, entry, lamp, when;        /* lamp: there only while that lamp's picture is `when` (255: always) */
+    uint8_t shine;                                 /* one colour only: in percent brighter than it, and alight so much */
     float rough, metal, coat;
     uint32_t first, count;                         /* of the indices */
 } S3Mesh;

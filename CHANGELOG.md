@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Super Android in 3D, closer to its art**: borders on the climbing part of
+  the left ramp, rough metal bumpers whose whole body lights on a hit, the
+  outlanes' dividers, slingshots of their own outline with the rubber round
+  them, and the two capacitors left flat on the board. Flippers rest down and
+  rise when pressed (they were the other way round). Build the scene again
+  (`tools/table3d.py 1`).
 - **The 3D table's camera angle**, in a window: drag with the mouse or press
   PageUp and PageDown, from 25 degrees above the playfield to straight down
   (`--camera N`, `[display] camera_angle`, a slider in the settings tool).
@@ -18,7 +24,7 @@ All notable changes to this project are documented here. The format follows
   the settings tool. The room's light is F8, `--room-light` or a slider
   there. Thirteen conformance checks and a self-test. Looked at headless and in
   a virtual display's windows; not yet on a real cabinet. docs/3d.md.
-- **macOS** (Apple Silicon tried): `setup.sh` builds a native program into
+- **macOS** (Apple Silicon; played there, table 1 in `--3d` too): `setup.sh` builds a native program into
   `build-macos/` with Apple clang and SDL2, for desktop play, with HD tables
   and the settings tool (drawn at a Retina display's own pixels). The main
   thread's stack is set when it links. A real DMD and DOF are not supported

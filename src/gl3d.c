@@ -138,7 +138,7 @@ static const char k_scene_fs[] = SL(
     uniform mat4 uSun; uniform vec3 uToSun; uniform vec3 uEye; uniform vec2 uPageSize;
     uniform int uKind;           /* 0 one of the layers, 1 one colour, 2 a ball, 3 the floor */
     uniform vec3 uTone; uniform float uRough; uniform float uMetal; uniform float uCoat;
-    uniform vec4 uBall[16]; uniform int uBalls; uniform int uFlat; uniform float uLampLight; uniform float uLampOwn; uniform float uRoom;
+    uniform vec4 uBall[16]; uniform int uBalls; uniform int uFlat; uniform float uShine; uniform float uLampLight; uniform float uLampOwn; uniform float uRoom;
     out vec4 oCol;
 
     const vec3 SUN = vec3(1.28, 1.20, 1.08);           /* times uRoom, as all the room's light */
@@ -215,6 +215,7 @@ static const char k_scene_fs[] = SL(
             own = texture(uGlow, uv).rgb;
         }
         if (uFlat == 1) { oCol = vec4(a, 1.0); return; }   /* testing: the page alone */
+        if (uKind == 1 && uShine > 0.0) { a *= 1.0 + uShine; own = a * uShine * 0.3; }   /* a hit bumper's body */
         if (uKind == 3) ao = texture(uAo, uv).r;
         else ao = mix(0.45, 1.0, clamp(vPos.z / 22.0 + max(n.z, 0.0) * 0.4, 0.0, 1.0));
         ao *= round_(vPos, n);
@@ -845,6 +846,7 @@ static int picture(const Scene3d *s, const Pose3d *p, const Gl3dFlat *board, con
             glUniform3f(tone, lin(c[0]), lin(c[1]), lin(c[2]));
         }
         glUniform1f(rough, q->rough); glUniform1f(metal, q->metal); glUniform1f(coat, q->coat);
+        glUniform1f(u(P_SCENE, "uShine"), q->shine / 100.0f);
         matrix(P_SCENE, "uModel", model(s, p, q));
         indices(q->first, q->count);
     }
