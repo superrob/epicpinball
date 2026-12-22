@@ -44,7 +44,15 @@
  *   --fps             with --hd: as many pictures a second as the display shows, not the game's
  *                     70, the ball in each where it is at that moment (the game moves it three
  *                     times a picture, finer than a pixel). --fps-rate N: that many instead
- *   --no-cabinet, --no-backbox, --no-hd, --no-fps, --no-dmd, --no-dmd-device, --no-ssf, --no-dof
+ *   --3d              the table as a lit 3D scene, in the window: the game is the same, only drawn
+ *                     anew, at the display's rate (or --fps-rate); the score and the messages on a
+ *                     DMD over it. With --hd in its upscaled art. The scenes tools/table3d.py
+ *                     builds of your copy, work/3d/ (tables 1, 2 so far; Linux). With --cabinet: as
+ *                     seen through the display by a player at its foot (docs/3d.md)
+ *   --room-light N    with --3d, the room's light in percent, 10 to 150 (F8 steps through it)
+ *   --eye UP,BACK     with --3d --cabinet, where the player's eyes are: over the display, and in
+ *                     front of the table's foot, in percent of the table's length (100,60)
+ *   --no-cabinet, --no-backbox, --no-hd, --no-3d, --no-fps, --no-dmd, --no-dmd-device, --no-ssf, --no-dof
  *                     not this time, whatever [modes] says
  *   --feedback-log FILE  what a cabinet would feel, as a list: flippers, slings,
  *                     bumpers, launch, drain ... (docs/cabinet-feedback.md)
@@ -97,6 +105,7 @@
 #include "backbox.h"
 #include "hd.h"
 #include "motion.h"
+#include "scene3d.h"
 #include "nudge.h"
 #include "ini.h"
 #include <setjmp.h>
@@ -113,6 +122,8 @@ extern jmp_buf g_exit_jmp;
 extern int g_exit_code;
 void host_snapshot(const char *path);
 int host_parse_turn(const char *s);
+int host_parse_light(const char *s);
+int host_parse_eye(const char *s, int *up, int *back);
 int pad_list(double seconds);
 int host_parse_place(const char *s, RECT *r);
 
@@ -156,11 +167,11 @@ void fatal(const char *fmt, ...)
 }
 
 /* [modes] in epicpinball.ini: what a run with a window turns on unless told not to */
-static const char *const k_modes[] = { "cabinet", "dmd", "dmd_device", "ssf", "dof", "backbox", "hd", "fps" };
-#define NMODES 8
+static const char *const k_modes[] = { "cabinet", "dmd", "dmd_device", "ssf", "dof", "backbox", "hd", "fps", "3d" };
+#define NMODES 9
 static int *mode_flag(int i)
 {
-    int *const f[NMODES] = { &g_opt.cabinet, &g_opt.dmd, &g_opt.dmd_device, &g_opt.ssf, &g_opt.dof, &g_opt.backbox, &g_opt.hd, &g_opt.fps };
+    int *const f[NMODES] = { &g_opt.cabinet, &g_opt.dmd, &g_opt.dmd_device, &g_opt.ssf, &g_opt.dof, &g_opt.backbox, &g_opt.hd, &g_opt.fps, &g_opt.scene };
     return f[i];
 }
 static int mode_no[NMODES], mode_ini[NMODES];
@@ -241,6 +252,16 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--backbox")) g_opt.backbox = 1;
         else if (!strcmp(a, "--hd")) g_opt.hd = 1;
         else if (!strcmp(a, "--fps")) g_opt.fps = 1;
+        else if (!strcmp(a, "--3d")) g_opt.scene = 1;
+        else if (!strcmp(a, "--room-light") && v) {
+            if (!host_parse_light(v)) { fprintf(stderr, "--room-light: percent, 10 to 150, not %s\n", v); return 2; }
+            g_opt.room_light = v; i++;
+        }
+        else if (!strcmp(a, "--eye") && v) {
+            int up, back;
+            if (!host_parse_eye(v, &up, &back)) { fprintf(stderr, "--eye: UP,BACK in percent of the table's length, 50 to 400 and 0 to 300, not %s\n", v); return 2; }
+            g_opt.eye = v; i++;
+        }
         else if (!strcmp(a, "--fps-rate") && v) {
             g_opt.fps_rate = atoi(v); i++;
             if (g_opt.fps_rate < 70 || g_opt.fps_rate > 1000) { fprintf(stderr, "--fps-rate: pictures a second, 70 to 1000, not %s\n", v); return 2; }
@@ -314,6 +335,16 @@ int main(int argc, char **argv)
     if (g_opt.dmd || g_opt.dmd_device || g_opt.cabinet) dmd_wanted();   /* a cabinet hides keyboard messages */
     if (g_opt.ssf) { ssf_wanted(); watch_wanted(); }              /* SSF places sounds by what watch.c follows */
     if (g_opt.backbox) backbox_wanted();
+#ifdef _WIN32
+    const char *no = "it is not drawn on Windows yet";
+#else
+    const char *no = g_opt.classic ? "it does not go with --classic" : NULL;
+#endif
+    if (g_opt.scene && no) {
+        if (mode_ini[8]) mode_skip(8, no);
+        else { fprintf(stderr, "--3d: %s\n", no); return 2; }
+    }
+    if (g_opt.scene) { scene3d_wanted(g_opt.hd); motion_track(); dmd_wanted(); watch_wanted(); }   /* the table's messages go to a DMD over it */
     if (g_opt.hd && !g_opt.classic) hd_wanted();
     if (g_opt.fps && (!g_opt.hd || g_opt.classic)) {    /* it is the HD ball that is laid between the game's pictures */
         if (mode_ini[7]) mode_skip(7, "it needs --hd");

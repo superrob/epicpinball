@@ -37,6 +37,8 @@
 #include "backbox.h"
 #include "hd.h"
 #include "motion.h"
+#include "scene3d.h"
+#include "gl3d.h"
 #include "displays.h"
 #include <ctype.h>
 #ifdef _WIN32
@@ -63,6 +65,14 @@ static double frame_aspect = 4.0 / 3;
 static int table_up;                   /* --cabinet: the playfield is a table, not a menu */
 
 static int hd_view;                    /* --hd: the frame is a table's page, and hd.c has its picture four times the size */
+
+/* --3d: the table on screen as a scene, as it stood when last asked; NULL: the frame is shown, flat */
+static const Scene3d *scene;
+static Pose3d pose;
+static int room = 100, eye_up = 100, eye_back = 60;     /* its room's light; a cabinet's eyes (Gl3dHow), in percent */
+static uint32_t hud_px[GL3D_HUD * GL3D_HUD];           /* the nudge indicator, laid over it */
+static int hud_up;
+static unsigned long scene_n, scene_us, scene_most;    /* pictures of it, and the time they took of this thread's */
 
 static uint32_t score[FRAME_MAX];      /* --cabinet's second screen */
 static int sw = 320, sh = 29;
@@ -103,7 +113,7 @@ static int compose_dmd(void)
     }
     dmd_new = 1;
     dmd_pipe_frame(dmd_px);
-    if (g_opt.dmd || g_opt.cabinet) dmd_dots(dmd_px, dmd_big, DMD_S);
+    if (g_opt.dmd || g_opt.cabinet || g_opt.scene) dmd_dots(dmd_px, dmd_big, DMD_S);
     return 1;
 }
 
@@ -130,9 +140,22 @@ static void compose_score(void)
     }
 }
 
+/* --3d: the scene now, without the messages the game writes on its page */
+static void compose_scene(void)
+{
+    if (!g_opt.scene || holding) return;               /* held: the last there was (hold) */
+    dmd_hide(DMD_HIDE_ALL);
+    scene = scene3d_now(&pose);
+    dmd_hide(0);
+}
+
 static void compose_view(void)
 {
     static int inside;
+    if (!inside) {
+        compose_scene();
+        if (scene && !dmd_on() && !between()) compose_dmd();   /* they are on a DMD over it; between games, as below */
+    }
     if ((dmd_on() || g_opt.cabinet) && !inside) {
         /* every message off the playfield while a DMD shows them; in a
          * cabinet anyway those it does not show (keyboard help) */
@@ -155,7 +178,7 @@ static void compose_view(void)
     if (g_opt.cabinet) {
         table_up = vga_compose_playfield(frame, &fw, &fh);
         frame_aspect = table_up ? (double)fw / fh : 4.0 / 3;   /* square pixels; the menus' 4:3 */
-        hd_view = table_up && !g_opt.classic && hd_frame(frame, fw, fh, 0, S.look);
+        hd_view = !scene && table_up && !g_opt.classic && hd_frame(frame, fw, fh, 0, S.look);
         compose_score();
         return;
     }
@@ -165,7 +188,7 @@ static void compose_view(void)
     else compose();
     if (dmd_on() && vga_bar_row() >= 0)                /* with a DMD: hidden ones off the bar too (9-13) */
         dmd_bar_hide(frame + vga_bar_row() * fw, fw, fh - vga_bar_row());
-    hd_view = whole && hd_frame(frame, fw, fh, 1, S.look);
+    hd_view = !scene && whole && hd_frame(frame, fw, fh, 1, S.look);
 }
 
 void present_hd(const uint32_t *px, const uint32_t *low, int lw, int lh, const int *rects, int n);   /* present.c */
@@ -192,8 +215,17 @@ int pad_nudge_range(void);
 static void compose_hud(void)
 {
     int x, y;
+    hud_up = 0;
     if (holding || fw != 320 || !vga_table_up() || !nudge_now(&x, &y)) return;   /* a table: not the menus, nor the text screen */
     if (!nudge_traced() && !pad_nudge_indicator()) return;
+    if (scene) {                                       /* --3d: by itself, for gl3d.c to lay over it */
+        static uint32_t corner[10 * GL3D_HUD * GL3D_HUD];
+        memset(corner, 0, sizeof corner);
+        hud_nudge(corner, 10 * GL3D_HUD, GL3D_HUD, 1, x, y, nudge_get_settings()->dead, pad_nudge_range());
+        for (int i = 0; i < GL3D_HUD; i++) memcpy(hud_px + i * GL3D_HUD, corner + (10 * i + 9) * GL3D_HUD, GL3D_HUD * 4);
+        hud_up = 1;
+        return;
+    }
     int w, h;
     if (hd_view && hd_picture(&w, &h)) {               /* --hd: on its picture, which stays the one shown */
         const double asp = frame_aspect * h / w;
@@ -206,6 +238,20 @@ static void compose_hud(void)
     }
     hud_nudge(frame, fw, fh, frame_aspect * fh / fw, x, y, nudge_get_settings()->dead, pad_nudge_range());
     hd_view = 0;                                       /* it is drawn on the game's frame: that one is shown */
+}
+
+/* How a scene is */
+static Gl3dHow scene_how(void)
+{
+    const Gl3dHow h = { S.look, room / 100.0f, holding, g_opt.cabinet, S.rot, S.stretch, eye_up / 100.0f, eye_back / 100.0f, hud_up ? hud_px : NULL };
+    return h;
+}
+
+/* The scoreboard over it: not when a DMD of its own shows the same */
+static const Gl3dFlat *scene_board(void)
+{
+    static const Gl3dFlat dmd = { dmd_big, DMD_W * DMD_S, DMD_H * DMD_S };
+    return dmd_showing() ? NULL : &dmd;
 }
 
 /* How the playfield is drawn: stretched (F5) only while a table is up, the
@@ -479,6 +525,37 @@ int host_parse_turn(const char *s)
     return -1;
 }
 
+/* --room-light's percent, or 0 */
+int host_parse_light(const char *s)
+{
+    char over;
+    int v;
+    return sscanf(s, "%d%c", &v, &over) == 1 && v >= 10 && v <= 150 ? v : 0;
+}
+
+int host_parse_eye(const char *s, int *up, int *back)
+{
+    char over;
+    return sscanf(s, "%d,%d%c", up, back, &over) == 2 && *up >= 50 && *up <= 400 && *back >= 0 && *back <= 300;
+}
+
+/* --3d's own: read again whenever the window comes to the front, so what the
+ * settings tool saves is seen at once. The command line's stand. */
+static void scene_settings(void)
+{
+    char v[32], both[72];
+    int u, b;
+    if (*ini) {
+        if ((u = host_parse_light(ini_get(ini, "display", "room_light", "100", v, sizeof v))) != 0) room = u;
+        snprintf(both, sizeof both, "%s,", ini_get(ini, "cabinet", "eye_height", "100", v, sizeof v));
+        const size_t n = strlen(both);
+        snprintf(both + n, sizeof both - n, "%s", ini_get(ini, "cabinet", "eye_distance", "60", v, sizeof v));
+        if (host_parse_eye(both, &u, &b)) { eye_up = u; eye_back = b; }
+    }
+    if (g_opt.room_light) room = host_parse_light(g_opt.room_light);
+    if (g_opt.eye) host_parse_eye(g_opt.eye, &eye_up, &eye_back);
+}
+
 /* Each setting the window changes, set in place: the rest of the file (its
  * comments, [ssf], hide_messages, [modes] and whatever the settings tool
  * wrote) is left as it is */
@@ -574,6 +651,7 @@ static void settings_load(void)
 /* The command line wins over the ini, and is all a headless run reads */
 static void settings_args(void)
 {
+    scene_settings();
     if (g_opt.scale) S.mode = mode_by_name(g_opt.scale);
     if (g_opt.look) S.look = !_stricmp(g_opt.look, "vivid");
     if (g_opt.bars) S.bars = _stricmp(g_opt.bars, "black") != 0;
@@ -638,7 +716,7 @@ static void screenshot_key(void)
 }
 
 enum { ID_MODE = 100, ID_LOOK = 120, ID_WHOLE = 130, ID_BARS_BLUR, ID_BARS_BLACK, ID_FULL,
-       ID_SOUND_SMOOTH, ID_SOUND_ORIG, ID_SHOT, ID_TURN, ID_STRETCH, ID_SETTINGS };
+       ID_SOUND_SMOOTH, ID_SOUND_ORIG, ID_SHOT, ID_TURN, ID_STRETCH, ID_ROOM, ID_SETTINGS };
 static void settings_tool(void);
 
 /* A change made in the window: shown, and remembered */
@@ -649,6 +727,14 @@ static void command(int id)
     else if (g_opt.cabinet && id == ID_STRETCH) S.stretch = saved.stretch = !S.stretch;
     else if (id >= ID_MODE && id < ID_MODE + PRESENT_MODES) S.mode = saved.mode = id - ID_MODE;
     else if (id == ID_LOOK || id == ID_LOOK + 1) S.look = saved.look = id - ID_LOOK;
+    else if (id == ID_ROOM) {                      /* 100, 75, 50, 25 and round; set here, not with the rest: the tool sets it too */
+        char v[8];
+        room = room > 100 || room <= 25 ? 100 : (room - 1) / 25 * 25;
+        snprintf(v, sizeof v, "%d", room);
+        if (*ini) ini_set(ini, "display", "room_light", v);
+        g_opt.room_light = NULL;
+        return;
+    }
     else if (id == ID_WHOLE) S.whole = saved.whole = !S.whole;
     else if (id == ID_BARS_BLUR || id == ID_BARS_BLACK) S.bars = saved.bars = id == ID_BARS_BLUR;
     else if (id == ID_FULL) { set_fullscreen(!is_full); saved_full = is_full; }
@@ -1306,7 +1392,8 @@ static void board_aside(int aside);
 /* SDL has no popup menus: the settings and keys, with buttons for what no key does */
 static void menu(void)
 {
-    char msg[360], view[120], full[40] = "";
+    char msg[420], view[120], full[40] = "", light[40] = "";
+    if (g_opt.scene) snprintf(light, sizeof light, "Room light: %d%% (F8)\n", room);
     if (g_opt.cabinet)
         snprintf(view, sizeof view, "Playfield turned: %d degrees (F6)\nPlayfield stretched: %s (F5)", S.rot * 90,
                  S.stretch ? "on" : "off");
@@ -1315,9 +1402,9 @@ static void menu(void)
         snprintf(full, sizeof full, "Fullscreen: F11, Alt+Enter\n");
     }
     snprintf(msg, sizeof msg,
-             "%s\nColour: %s (F9)\nScaling: %s (F12)\n%s"
+             "%s\n%sColour: %s (F9)\nScaling: %s (F12)\n%s"
              "Beside the picture: %s\nSound: %s\nScreenshot: PrtSc",
-             view, S.look ? "vivid" : "natural", mode_names[S.mode], full,
+             view, light, S.look ? "vivid" : "natural", mode_names[S.mode], full,
              S.bars ? "blur" : "black", g_audio_smooth ? "smooth" : "original");
     const SDL_MessageBoxButtonData b[] = {
         { 0, S.bars ? ID_BARS_BLACK : ID_BARS_BLUR, S.bars ? "Black bars" : "Blurred bars" },
@@ -1349,6 +1436,7 @@ static void menu(void)
 int host_hotkey(int sc, int down)
 {
     if (g_opt.cabinet && (sc == 0x3F || sc == 0x40)) { if (down) command(sc == 0x3F ? ID_STRETCH : ID_TURN); return 1; }
+    if (g_opt.scene && sc == 0x42) { if (down) command(ID_ROOM); return 1; }   /* F8 */
     if (sc != 0x41 && (sc < 0x43 || sc > 0x44) && sc != 0x57 && sc != 0x58) return 0;
     if (!down) return 1;
     if (sc == 0x41) command(ID_WHOLE);
@@ -1368,6 +1456,7 @@ static void key(const SDL_KeyboardEvent *k)
         if (!up && !k->repeat) command(s == SDL_SCANCODE_F5 ? ID_STRETCH : ID_TURN);
         return;
     }
+    if (g_opt.scene && s == SDL_SCANCODE_F8) { if (!up && !k->repeat) command(ID_ROOM); return; }
     if (s == SDL_SCANCODE_F7 || (s >= SDL_SCANCODE_F9 && s <= SDL_SCANCODE_F12)) {
         if (up || k->repeat) return;
         if (s == SDL_SCANCODE_F7) command(ID_WHOLE);
@@ -1486,6 +1575,7 @@ static void cabinet_open(void)
     }
     const char *driver = SDL_GetCurrentVideoDriver();
     board.x11 = driver && !strcmp(driver, "x11");
+    if (g_opt.scene) SDL_SetHint(SDL_HINT_RENDER_DRIVER, "opengl");   /* as desktop_open: before the first window */
     const int dd = dmd_display(n, pd);
     const int bbd = backbox_display(n, pd, dd);
     board.fills = dd >= 0 || (!board.x11 && n > 1 && bbd < 0);   /* with a backbox, that display is the backbox's */
@@ -1538,7 +1628,7 @@ static void cabinet_open(void)
                                      r.right - r.left, r.bottom - r.top, flags | SDL_WINDOW_ALWAYS_ON_TOP);
         if (!board.wnd) fatal("SDL scoreboard window: %s", SDL_GetError());
     } else fprintf(stderr, "[cabinet] the scoreboard is on the DMD: no window for it\n");
-    wnd = SDL_CreateWindow("Epic Pinball", there, there, 640, 480, flags);
+    wnd = SDL_CreateWindow("Epic Pinball", there, there, 640, 480, flags | (g_opt.scene ? SDL_WINDOW_OPENGL : 0));
     if (!wnd) fatal("SDL window: %s", SDL_GetError());
     if (board.wnd) {
         SDL_SetWindowMinimumSize(board.wnd, 32, 8);
@@ -1546,6 +1636,7 @@ static void cabinet_open(void)
             fprintf(stderr, "[cabinet] the scoreboard cannot be dragged here: %s\n", SDL_GetError());
     }
     if (!present_prepare(wnd) || (board.wnd && !present_prepare(board.wnd))) fatal("--cabinet needs two SDL renderers");
+    if (g_opt.scene && !gl3d_open(wnd)) g_opt.scene = 0;
     if (SDL_SetWindowFullscreen(wnd, SDL_WINDOW_FULLSCREEN_DESKTOP))
         fprintf(stderr, "[cabinet] fullscreen: %s\n", SDL_GetError());
     if (board.wnd && board.fills && SDL_SetWindowFullscreen(board.wnd, SDL_WINDOW_FULLSCREEN_DESKTOP))
@@ -1599,6 +1690,19 @@ static void paint(void)
 {
     Present v = playfield_how();
     int w, h;
+    if (scene) {
+        const Gl3dHow how = scene_how();
+        const uint64_t t = host_us();
+        if (gl3d_draw(scene, &pose, scene_board(), &how)) {
+            const uint32_t us = (uint32_t)(host_us() - t);
+            scene_n++; scene_us += us;
+            if (us > scene_most) scene_most = us;
+            if (us > 5000) trace("[3d] picture %lu took %lu us\n", (unsigned long)scene_n, (unsigned long)us);
+            return;
+        }
+        g_opt.scene = 0;                               /* it says why */
+        scene = NULL;
+    }
     const uint32_t *px = view(&w, &h, &v, 1);
     present_window(wnd, px, w, h, frame_aspect, &v);
 }
@@ -1646,8 +1750,10 @@ static void desktop_open(void)
 #else
     const uint32_t sharp = 0;
 #endif
-    wnd = SDL_CreateWindow("Epic Pinball", x, y, w, h, SDL_WINDOW_RESIZABLE | sharp);
+    if (g_opt.scene) SDL_SetHint(SDL_HINT_RENDER_DRIVER, "opengl");   /* so both draw in one window: it may be made again for it, so first */
+    wnd = SDL_CreateWindow("Epic Pinball", x, y, w, h, SDL_WINDOW_RESIZABLE | sharp | (g_opt.scene ? SDL_WINDOW_OPENGL : 0));
     if (!wnd) fatal("SDL window: %s", SDL_GetError());
+    if (g_opt.scene && (!present_prepare(wnd) || !gl3d_open(wnd))) g_opt.scene = 0;
     remember_place();
     if (g_opt.dmd) {                               /* --dmd: a window of its own, beside */
         board.wnd = SDL_CreateWindow("Epic Pinball DMD", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED,
@@ -1735,7 +1841,7 @@ static void window_events(void)
                 else board.dirty = 1;
                 continue;
             }
-            if (e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) pad_load();   /* controller.ini may have been edited */
+            if (e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) { pad_load(); scene_settings(); }   /* the settings tool may have saved */
             if (e.window.event == SDL_WINDOWEVENT_MOVED || e.window.event == SDL_WINDOWEVENT_RESIZED) remember_place();
         }
     }
@@ -1780,6 +1886,7 @@ static void window_close(void)
     if (aud) SDL_CloseAudioDevice(aud);
     if (wnd) {
         settings_save();
+        gl3d_close();
         present_close();
         SDL_DestroyWindow(wnd);
         if (board.wnd) SDL_DestroyWindow(board.wnd);
@@ -1847,9 +1954,11 @@ static void plunger_poll(void)
         plunger_let_go();
         plunger_used = 0;
         hd_plunger(-1);
+        scene3d_plunger(-1);
         return;
     }
     hd_plunger(in.have ? in.pos : -1);   /* --hd draws its plunger where the sensor is */
+    scene3d_plunger(in.have ? in.pos : -1);
     if (!plunger_used) {
         plunger_init(&plunger);
         watch_wanted();
@@ -1901,6 +2010,10 @@ static void hold(int on)
             frame[i] = 0xFF000000u | ((p >> 16 & 0xFF) * 2 / 5) << 16 | ((p >> 8 & 0xFF) * 2 / 5) << 8 | (p & 0xFF) * 2 / 5;
         }
     }
+    if (g_opt.scene) {
+        if (!on) scene = NULL;                     /* its table may have ended: the next picture finds the new one */
+        scene3d_hold(&pose, on);
+    }
     holding = on;
 }
 
@@ -1928,12 +2041,17 @@ static void window_between(void)
 {
     const uint64_t t0 = host_us();
     if (t0 < between_from) { left_out++; return; }
+    if (scene) {
+        compose_scene();
+        if (!scene) return;                            /* its table has gone: the next whole frame says what is up */
+    } else {
     const int hide = (dmd_on() || g_opt.cabinet) && !holding;      /* the messages off the playfield, as compose_view has them */
     if (hide) dmd_hide(dmd_showing() ? DMD_HIDE_ALL : DMD_HIDE_LISTED);
     const int up = hd_frame(frame, fw, fh, !g_opt.cabinet, S.look);
     if (hide) dmd_hide(0);
-    if (!up) return;                                   /* its table has gone: the next whole frame says what is up */
+    if (!up) return;                                   /* its table has gone, as above */
     compose_hud();                                     /* the nudge indicator, drawn again over what was under it */
+    }
     paint();
     shown_between++;
     /* The game runs on this thread and has a retrace to catch: these pictures may take a fifth of its time and no
@@ -1987,7 +2105,11 @@ void host_frame(void)
     }
     /* --fps: while a table's HD picture is up, as many pictures as the display shows. Every 1/hz of a second
      * one is due: a whole frame if the last was 1/70 ago (to the nearest of them), else one between */
-    const int hz = wnd && hd_view ? motion_fps(display_hz()) : 70;
+    int hz = wnd && hd_view ? motion_fps(display_hz()) : 70;
+    if (wnd && scene && !holding) {                    /* --3d: always */
+        hz = g_opt.fps_rate ? g_opt.fps_rate : display_hz();
+        if (hz < 70) hz = 70;
+    }
     if (hz > 70) {
         static uint64_t last_any;
         const uint64_t per = (uint64_t)(PIT_HZ / hz);
@@ -2060,8 +2182,21 @@ void host_snapshot(const char *path)
     compose_view();
     Present v = playfield_how();
     int vw, vh;
-    const uint32_t *vpx = view(&vw, &vh, &v, 0);        /* with --hd, the HD picture */
-    write_view(path, vpx, vw, vh, frame_aspect, &v);
+    int solid = 0;
+    if (scene) {                                       /* --3d: at --present's size, or 1280x960 */
+        const int sx = g_opt.present_w > 0 ? g_opt.present_w : g_opt.cabinet ? 1080 : 1280;
+        const int sy = g_opt.present_w > 0 ? g_opt.present_h : g_opt.cabinet ? 1920 : 960;
+        Gl3dHow how = scene_how();
+        if (g_opt.present_w <= 0) how.turn = 0;        /* upright unless presented */
+        uint32_t *px = malloc((size_t)sx * sy * 4);
+        solid = px && gl3d_shot(scene, &pose, scene_board(), &how, sx, sy, px);
+        if (solid) write_bmp(path, px, sx, sy);
+        free(px);
+    }
+    if (!solid) {
+        const uint32_t *vpx = view(&vw, &vh, &v, 0);    /* with --hd, the HD picture */
+        write_view(path, vpx, vw, vh, frame_aspect, &v);
+    }
     size_t n = strlen(path);
     if (n >= 4 && !_stricmp(path + n - 4, ".bmp")) n -= 4;
     char second[600];
@@ -2092,6 +2227,7 @@ void host_snapshot(const char *path)
 
 void host_shutdown(void)
 {
+    if (scene_n) trace("[3d] %lu pictures, %.0f us each, the longest %lu us\n", scene_n, (double)scene_us / scene_n, scene_most);
     if (shown_between) trace("[fps] %lu pictures shown between the game's, %lu left out for the time the last took\n", shown_between, left_out);
     feedback_close();
     dof_close();

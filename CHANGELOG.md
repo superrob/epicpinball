@@ -7,6 +7,14 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **A 3D table** (`--3d`; `3d` in `[modes]`; tables 1 and 2 so far,
+  Linux, optional): the same game, drawn as a lit 3D scene that `tools/table3d.py`
+  builds from your copy, in the upscaled art with `--hd`. In a cabinet it is
+  what a player at the table's foot sees through the display, turned (F6)
+  and stretched (F5) as the flat one, with the eyes' place set by `--eye` or
+  the settings tool. The room's light is F8, `--room-light` or a slider
+  there. Thirteen conformance checks and a self-test. Looked at headless and in
+  a virtual display's windows; not yet on a real cabinet. docs/3d.md.
 - **macOS** (Apple Silicon tried): `setup.sh` builds a native program into
   `build-macos/` with Apple clang and SDL2, for desktop play, with HD tables
   and the settings tool (drawn at a Retina display's own pixels). The main

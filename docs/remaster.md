@@ -11,6 +11,7 @@ Chronicles recomp's, the blurred bars and the settings menu are Red Alert 2's,
 | **F5** | with `--cabinet`: stretch the table to fill its display, or back ([below](#cabinet-mode)) |
 | **F6** | with `--cabinet`: turn the playfield ([below](#cabinet-mode)) |
 | **F7** | whole table, or the game's scrolling view |
+| **F8** | with `--3d`: the room's light ([3D tables](3d.md)) |
 | **F9** | colour: natural, vivid |
 | **F10**, right-click | the settings menu |
 | **F11**, **Alt+Enter** | fullscreen (borderless, on the window's monitor) |
@@ -120,6 +121,8 @@ score_window=1920,0,1280,116
 dmd_window=1920,0,1024,256  ; with --dmd: the DMD window's place
 backbox_display=-1    ; with --backbox: its display; -1 the first that is not the playfield's
 backbox_look=sharp    ; its scaling: sharp, smooth, crt, nearest, integer
+eye_height=100        ; with --3d: the player's eyes over the display, percent of the table's length (3d.md)
+eye_distance=60       ; and in front of its foot
 ; hide_messages=USE UP/DOWN ARROW KEYS TO|PRESS SPACE TO BEGIN   ; replaces the list; empty: hide none
 ```
 
@@ -536,6 +539,7 @@ scale=sharp           ; sharp, smooth, crt, nearest, integer
 look=natural          ; natural, vivid
 bars=blur             ; blur, black
 whole_table=0
+room_light=100        ; with --3d, percent: F8 writes it
 fullscreen=0
 window=130,130,976,759
 [sound]
@@ -561,6 +565,7 @@ ssf = 1               ; --ssf
 dof = 1               ; --dof
 backbox = 0           ; --backbox
 hd = 0                ; --hd: HD tables, where tools/hd_tables.py has built them
+3d = 0                ; --3d: 3D tables, where tools/table3d.py has built them (Linux)
 ```
 
 `--no-cabinet`, `--no-dmd`, `--no-dmd-device`, `--no-ssf` and `--no-dof` leave

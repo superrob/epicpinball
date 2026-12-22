@@ -20,6 +20,7 @@
 #include "guard.h"
 #include "backbox.h"
 #include "hd.h"
+#include "scene3d.h"
 #include <setjmp.h>
 #include <stdarg.h>
 #include <time.h>
@@ -658,6 +659,7 @@ static void dos_exec(CPU *c)
         ssf_table_begin();
         backbox_table(images_at((uint16_t)(psp + 0x10)));
         hd_table(images_at((uint16_t)(psp + 0x10)));
+        scene3d_table(images_at((uint16_t)(psp + 0x10)));
         if (fn) fn(c);
         else images_miss("exec", c->cs, c->ip);
         fprintf(stderr, "[dos] %s returned without exiting\n", name);
@@ -668,6 +670,7 @@ static void dos_exec(CPU *c)
     ssf_table_end();
     backbox_table(NULL);
     hd_table(NULL);
+    scene3d_table(NULL);
     watch_table_end();                 /* every way out of a table comes here */
     guard_table_end();
     dmd_table_end();

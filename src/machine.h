@@ -63,6 +63,9 @@ typedef struct {
     int hd;                   /* --hd: a table's page at four times its size, from work/hd/ (tools/hd_tables.py) */
     int fps;                  /* --fps: with --hd, as many pictures a second as the display shows, the balls where they are in each (motion.c) */
     int fps_rate;             /* --fps-rate N: that many instead */
+    int scene;                /* --3d: a table as a 3D scene, from work/3d/ (tools/table3d.py) */
+    const char *room_light;   /* --room-light N: its room's light, in percent */
+    const char *eye;          /* --eye UP,BACK: with --cabinet, where the player's eyes are, in percent of the table's length */
     int shot_pages;           /* --shot-pages: with each --shot-at, NAME-page.bmp, the table's page as its own bytes */
 } Options;
 extern Options g_opt;

@@ -322,8 +322,8 @@ static std::vector<Disp> displays()
 
 /* ---- the settings ----------------------------------------------------------------- */
 
-#define MODES 8
-static const char *const k_modes[MODES] = { "cabinet", "dmd", "dmd_device", "ssf", "dof", "backbox", "hd", "fps" };
+#define MODES 9
+static const char *const k_modes[MODES] = { "cabinet", "dmd", "dmd_device", "ssf", "dof", "backbox", "hd", "fps", "3d" };
 static const char *const k_scales[5] = { "sharp", "smooth", "crt", "nearest", "integer" };
 static const char *const k_axes[6] = { "X", "Y", "Z", "RX", "RY", "RZ" };
 
@@ -332,6 +332,7 @@ struct Settings {
     int scale = 0, vivid = 0, black_bars = 0, whole = 0, fullscreen = 0;
     int rotation = 0, stretch = 0, display = 0;
     int bb_display = -1, bb_scale = 0;               /* -1: the first display that is not the playfield's; sharp */
+    int room = 100, eye_up = 100, eye_back = 60;     /* --3d: the room's light; a cabinet's eyes, all percent */
     int dmd_display = -1;                            /* -1: the DMD in a window; else filling that display */
     float fx = 4, roll = 4;
     std::vector<int> keys[KEY_ACTIONS];
@@ -381,11 +382,14 @@ static std::vector<Entry> entries(const Settings &s)
     for (int i = 0; i < MODES; i++) E(g_ini, "modes", k_modes[i], s.mode[i] ? "1" : "0");
     E(g_ini, "display", "scale", k_scales[s.scale]);
     E(g_ini, "display", "look", s.vivid ? "vivid" : "natural");
+    E(g_ini, "display", "room_light", std::to_string(s.room));
     E(g_ini, "display", "bars", s.black_bars ? "black" : "blur");
     E(g_ini, "display", "whole_table", s.whole ? "1" : "0");
     E(g_ini, "display", "fullscreen", s.fullscreen ? "1" : "0");
     E(g_ini, "cabinet", "rotation", std::to_string(s.rotation * 90));
     E(g_ini, "cabinet", "stretch", s.stretch ? "1" : "0");
+    E(g_ini, "cabinet", "eye_height", std::to_string(s.eye_up));
+    E(g_ini, "cabinet", "eye_distance", std::to_string(s.eye_back));
     E(g_ini, "cabinet", "playfield_display", std::to_string(s.display));
     E(g_ini, "cabinet", "backbox_display", std::to_string(s.bb_display));
     E(g_ini, "cabinet", "backbox_look", k_scales[s.bb_scale]);
@@ -433,6 +437,9 @@ static Settings load()
     const std::string sc = get(g_ini, "display", "scale", "sharp");
     for (int i = 0; i < 5; i++) if (!strcasecmp(sc.c_str(), k_scales[i])) s.scale = i;
     s.vivid = !strcasecmp(get(g_ini, "display", "look", "natural").c_str(), "vivid");
+    s.room = std::clamp(atoi(get(g_ini, "display", "room_light", "100").c_str()), 10, 150);
+    s.eye_up = std::clamp(atoi(get(g_ini, "cabinet", "eye_height", "100").c_str()), 50, 400);
+    s.eye_back = std::clamp(atoi(get(g_ini, "cabinet", "eye_distance", "60").c_str()), 0, 300);
     s.black_bars = !strcasecmp(get(g_ini, "display", "bars", "blur").c_str(), "black");
     s.whole = atoi(get(g_ini, "display", "whole_table", "0").c_str()) != 0;
     s.fullscreen = atoi(get(g_ini, "display", "fullscreen", "0").c_str()) != 0;
@@ -762,6 +769,27 @@ static void page_modes()
              "is where the game has it at that moment. Only the ball; it needs HD tables.");
     ImGui::EndDisabled();
     ImGui::Unindent();
+#ifndef _WIN32
+    mode_box(8, "3D tables (--3d)",
+             "The table as a lit 3D scene, at your display's frame rate; the game under it is the same. Tables 1 and 2 so far "
+             "(docs/3d.md); the others show their own picture. With HD tables on, in the upscaled art.",
+             exists("work/3d/table1.e3d") || exists("work/3d/table1-hd.e3d") || exists("work/3d/table2.e3d") || exists("work/3d/table2-hd.e3d"), "no 3D tables yet: tools/table3d.py builds them (docs/3d.md)");
+    ImGui::Indent();
+    ImGui::BeginDisabled(!g_s.mode[8]);
+    ImGui::SetNextItemWidth(260);
+    ImGui::SliderInt("Room light (F8)", &g_s.room, 10, 150, "%d%%", ImGuiSliderFlags_AlwaysClamp);
+    help("Less, and the table's lamps do more. A running game takes it when its window next comes to the front.");
+    if (cab) {
+        ImGui::SetNextItemWidth(260);
+        ImGui::SliderInt("Eyes above the display", &g_s.eye_up, 50, 400, "%d%%", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SetNextItemWidth(260);
+        ImGui::SliderInt("Eyes in front of the table", &g_s.eye_back, 0, 300, "%d%%", ImGuiSliderFlags_AlwaysClamp);
+        help("Where a player's eyes are, in percent of the table's length on the display: measure both, and what stands "
+             "on the table looks as if it stood there.");
+    }
+    ImGui::EndDisabled();
+    ImGui::Unindent();
+#endif
 
     ImGui::Spacing();
     mode_bar();
@@ -829,9 +857,9 @@ static void page_modes()
 
     ImGui::Spacing();
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-    ImGui::TextWrapped("%s", cab ? "For one run without one: --no-cabinet, --no-hd, --no-fps, --no-dmd, --no-dmd-device, "
+    ImGui::TextWrapped("%s", cab ? "For one run without one: --no-cabinet, --no-hd, --no-fps, --no-3d, --no-dmd, --no-dmd-device, "
                                    "--no-backbox, --no-ssf, --no-dof"
-                                 : "For one run without one: --no-hd, --no-fps, --no-dmd. A cabinet's own modes, set in "
+                                 : "For one run without one: --no-hd, --no-fps, --no-3d, --no-dmd. A cabinet's own modes, set in "
                                    "Cabinet, stay off on a desktop.");
     ImGui::PopStyleColor();
 }

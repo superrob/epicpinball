@@ -26,6 +26,16 @@ void motion_drawn(const WatchMap *m, const uint8_t *ds, int x, int y);   /* the 
  * followed, or a map with no `ball` line (tools/feedback_map.py). */
 int  motion_balls(int scale, HdBall *a, int *na, HdBall *b, int *nb, int max, const uint8_t **cover);
 
+/* --3d: the balls the game shows, where they are at this moment (in 128ths of
+ * a pixel, the picture's corner), whether --fps is on or not: motion_track
+ * before the game starts. And where on its two pages the game has drawn them
+ * (x, y, w, h, a pixel round each). */
+#define MOTION_BALLS 8
+typedef struct { int slot, x, y; } BallAt;
+void motion_track(void);
+int  motion_places(BallAt *o, int max);
+int  motion_boxes(int (*box)[4], int max);
+
 /* ---- the same without a game, for tests ---------------------------------------- */
 
 /* Where a ball is shown between the place it had before a step (b0, of 128

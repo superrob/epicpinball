@@ -57,7 +57,7 @@ conformance harness passes 154/154 on Linux.**
 | A 128x32 DMD (`--dmd` in a window, `--dmd-device` on a real DMD through libdmdutil; Linux and Windows) | ✅ on a real cabinet with a ZeDMD, on table 1; all 13 tables headless; `--dmd-device` on Windows: every table on a cabinet's ZeDMD on `--autoplay`, and high-score initials entered on it |
 | The settings tool, `epicpinball-config` (Linux and Windows) | ✅ on a real cabinet (Linux); on Windows: on a cabinet, its pages drawn and the Pinscape Pico read live; its import, *+ press*, calibration and speaker test not yet |
 | The display's frame rate, `--fps` with `--hd`: the ball where it is in each picture (Linux and Windows) | headless on tables 1 and 9 (the same game, the picture `--hd`'s but for the ball), the ball's drawing checked against the page on all 12 tables; in a window at 240 pictures a second on Linux and, for the Windows build, under Wine, where the game kept its pace; the motion judged good by eye on a 240 Hz desktop screen and on a real cabinet's 180 Hz playfield (Linux, table 1) |
-| **Conformance** ([docs](docs/conformance.md)) | **193/193** on Linux (Windows skips the 11 cabinet and 8 backbox checks, and has not run the 10 feedback or the 18 HD ones) |
+| **Conformance** ([docs](docs/conformance.md)) | **206/206** on Linux (Windows skips the 11 cabinet, 8 backbox and 13 `--3d` checks, and has not run the 10 feedback or the 18 HD ones) |
 
 Everything marked ✅ was seen working in scripted headless runs, which the
 conformance harness repeats. The sound was checked by measurement — a stereo
@@ -77,6 +77,10 @@ off with `--classic`. Details in [docs/remaster.md](docs/remaster.md).
   scrolling, with the scoreboard under it. Not redrawn — the game keeps the
   entire table in video memory and only ever showed part of it; this shows
   the rest. Made for a tall window or a monitor turned on its side.
+- **A 3D table** (`--3d`, Super Android and Pot of Gold so far, Linux): the same game drawn as
+  a lit scene built from your copy's own art, in the desktop window or, in a
+  cabinet, as a player at its foot would see it. F8 dims the room.
+  [How](docs/3d.md).
 - **Cabinet mode** (`--cabinet`): for a virtual pinball machine. The
   whole table fills the playfield display, turned with F6 and stretched to
   every pixel of it with F5 while a table is up; the scoreboard is
@@ -253,6 +257,11 @@ F-keys need **Fn** (unless the system is set to use them as standard keys),
 F11 is the system's *Show Desktop*, so go fullscreen with **Option+Return**,
 and there is no PrtSc key.
 
+`--3d` ([docs](docs/3d.md)) draws table 1 in a window too; build its scene
+with `work/hd/venv/bin/python tools/table3d.py 1 2` (it needs numpy and
+Pillow). Its conformance checks need OpenGL without a display, which macOS has
+not, so they are skipped there.
+
 Not supported on macOS: a real DMD (`--dmd-device`) and DOF (`--dof`), whose
 helpers are not built for it. Cabinet mode, the backbox and SSF compile and
 their headless checks pass, but have not been tried on any hardware.
@@ -274,6 +283,7 @@ epicpinball [options] [-- arguments for PINBALL.EXE]
 | **F5** | with `--cabinet`: stretch the table to fill its display, or back (menus keep their shape) |
 | **F6** | with `--cabinet`: turn the playfield 90° clockwise |
 | **F7** | whole table / scrolling view |
+| **F8** | with `--3d`: the room's light, 100, 75, 50, 25% |
 | **F9** | colour: natural / vivid |
 | **F10**, right-click | settings menu |
 | **F11**, **Alt+Enter** | fullscreen |
@@ -301,6 +311,9 @@ actions ([docs](docs/cabinet-feedback.md#keys-and-buttons)).
 | `--dmd-display N` | with `--cabinet --dmd`: the DMD fills display N, a monitor of its own (`[cabinet] dmd_display`; default: a window) |
 | `--hd` | a table's page at four times its size, in `--cabinet` and the whole table: build the pages first, `tools/hd_tables.py` ([docs](docs/remaster.md#hd-tables)) |
 | `--fps`, `--fps-rate N` | with `--hd`: as many pictures a second as the display shows (or N), the ball in each where it is at that moment ([docs](docs/remaster.md#the-displays-frame-rate)) |
+| `--3d` | tables 1 and 2 as lit 3D scenes (Linux): build it first, `tools/table3d.py` ([docs](docs/3d.md)) |
+| `--room-light N` | with `--3d`: the room's light in percent, 10 to 150 (`[display] room_light`; F8) |
+| `--eye UP,BACK` | with `--3d --cabinet`: where the player's eyes are, in percent of the table's length (`[cabinet] eye_height`, `eye_distance`; default 100,60) |
 | `--setup` | SETUP.EXE, the game's own sound-card menu, in a window: what it saves goes to the save folder |
 | `--table N` | straight to table N (1-13) and a one-player game; quitting it quits the program; with `--cabinet`, initials on the DMD and Start for the next game ([docs](docs/table.md)) |
 | `--ssf` | 7.1 for a cabinet with exciters: the board's sounds on the side (top) and rear (bottom) pairs; `[ssf]` in `epicpinball.ini` sets their volumes ([docs](docs/ssf.md)) |
@@ -308,7 +321,7 @@ actions ([docs](docs/cabinet-feedback.md#keys-and-buttons)).
 | `--dmd` | a 128x32 DMD in a window of its own; in a cabinet, in place of the scoreboard window ([docs](docs/dmd.md)) |
 | `--dmd-device` | the DMD on a real one, any libdmdutil drives (ZeDMD, Pixelcade, PinDMD3, ...; tested with a ZeDMD; PIN2DMD is left out of this build): build `dmd/build.sh` (Windows: `dmd\build.ps1`) first; settings in `saves/dmd/DMDUtil.ini` |
 | `--dof` | DOF events through libdof: build `dof/build.sh` (Windows: `dof\build.ps1`) first; rows in VPinball's DOF files or `saves/directoutputconfig/`; no output limits ([docs](docs/cabinet-feedback.md)) |
-| `--no-cabinet`, `--no-backbox`, `--no-hd`, `--no-fps`, `--no-dmd`, `--no-dmd-device`, `--no-ssf`, `--no-dof` | leave a mode out this run that `[modes]` in `epicpinball.ini` turns on (the settings tool sets it; [docs](docs/config.md)) |
+| `--no-cabinet`, `--no-backbox`, `--no-hd`, `--no-fps`, `--no-3d`, `--no-dmd`, `--no-dmd-device`, `--no-ssf`, `--no-dof` | leave a mode out this run that `[modes]` in `epicpinball.ini` turns on (the settings tool sets it; [docs](docs/config.md)) |
 | `--joysticks` | list joysticks, their live axes and buttons pressed, to set up `[plunger]`, `[nudge]` and `[buttons]` in `saves/controller.ini`; the settings tool does it with pictures. On Windows a board may have another name, and its axes are X Y Z RX RY RZ then the sliders |
 | `--feedback-log FILE`, `--plunger-trace "ms:percent,..."`, `--nudge-trace "ms:x,y,..."`, `--nudge-velocity` | testing: what a cabinet would feel; a scripted plunger sensor; a scripted accelerometer, or with `--nudge-velocity` its velocity |
 | `--autoplay`, `--switch-log FILE` | testing: a player that flips at a ball coming down, launches, and starts game after game (with `--table`); each switch colour the ball is handled on and where, and each effect the table plays ([docs](docs/cabinet-feedback.md#finding-a-tables-features)) |
@@ -351,7 +364,7 @@ it reaches is lifted. What else is here:
 | `setup.sh`, `build-linux.sh` | the Linux quick start and rebuild |
 | `tests/selftest.c` | the split screen, SB16 stereo, the image registry, the feedback watcher, the plunger, the helper's pipe, the DMD's layout and SSF's placing, with no game data — what CI runs (`cmake --build build --target selftest`) |
 | `src/` | the DOS machine: `dos.c` (DOS, BIOS, EXEC), `images.c` (which lifted code is where), `machine.c` (PIC, PIT, keyboard, interrupts), `vga.c`, `audio.c` (SB16, DMA), `host.c` (window, input, recording: Win32, or SDL2 on Linux), `present.c` (Direct3D 11, or SDL2), `pad.c`, `watch.c` and `feedback.c` (table events), `dof_pipe.c`, `plunger.c`, `dmd.c` and `dmd_pipe.c` (the DMD), `ssf.c` (the exciters), `autostart.c` (`--table`), `nudge.c` (a shove) |
-| `docs/` | [architecture](docs/architecture.md), [remaster](docs/remaster.md), [cabinet feedback](docs/cabinet-feedback.md), [dmd](docs/dmd.md), [ssf](docs/ssf.md), [table](docs/table.md), [lifting](docs/lifting.md), [conformance](docs/conformance.md) |
+| `docs/` | [architecture](docs/architecture.md), [remaster](docs/remaster.md), [3D tables](docs/3d.md), [cabinet feedback](docs/cabinet-feedback.md), [dmd](docs/dmd.md), [ssf](docs/ssf.md), [table](docs/table.md), [lifting](docs/lifting.md), [conformance](docs/conformance.md) |
 
 A trace build (`cmake -B build-dbg -DEPIC_TRACE=ON`, then
 `cmake --build build-dbg --config RelWithDebInfo`) keeps a ring of the lifted

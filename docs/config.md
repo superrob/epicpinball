@@ -30,7 +30,10 @@ window next comes to the front, and the modes when it next starts.
 **Main.** At the top, for both: HD tables (`--hd`; HD pages not yet built
 are pointed out, `tools/hd_tables.py` builds them) and, under it, *Motion
 interpolation* (`--fps`: the ball at the display's frame rate, between the
-game's 70 pictures), which needs HD tables and is greyed out without them.
+game's 70 pictures), which needs HD tables and is greyed out without them. On Linux, *3D tables*
+(`--3d`, [3d.md](3d.md)) with the room's light and, in Cabinet, where the
+player's eyes are; a running game takes these three when its window next
+comes to the front.
 
 Then a bar: **Desktop** or **Cabinet** (`cabinet` in `[modes]`). Each shows
 only what is its own:

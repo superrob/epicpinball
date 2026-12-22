@@ -26,6 +26,8 @@
 #include "displays.h"
 #include "hd.h"
 #include "motion.h"
+#include "scene3d.h"
+#include <math.h>
 #include "vpx_import.h"
 #include <assert.h>
 #ifndef _WIN32
@@ -1651,6 +1653,15 @@ static void test_hud(void)
     for (int i = 0; i < 320 * 240; i++) f[i] = 0xFF000000u;
     for (int i = 0; i < 8; i++) hud_nudge(f, 320, 200, 1.2, 0, 0, 0, 32767);       /* tall pixels: as round on screen */
     assert((AT(cx, 4 + 14) & 0xFF0000) > 0xC00000 && (AT(cx, 4 + 14 - 14) & 0xFF) > 0x80);
+    for (int i = 0; i < 320 * 240; i++) { assert(f[i] >> 24 == 0xFF); f[i] = 0; }     /* an opaque picture stays so */
+    hud_nudge(f, 320, 240, 1.0, 0, 0, 1500, 32767);                /* by itself, to be laid over another: premultiplied */
+    int some = 0;
+    for (int i = 0; i < 320 * 240; i++) {
+        const uint32_t a = f[i] >> 24;
+        assert((f[i] >> 16 & 0xFF) <= a && (f[i] >> 8 & 0xFF) <= a && (f[i] & 0xFF) <= a);
+        some += a != 0;
+    }
+    assert(some > 20 && f[200 * 320 + 10] == 0);
     #undef AT
 }
 
@@ -2390,6 +2401,117 @@ static void test_nudge(void)
     nudge_reading(0, 0, 0);
 }
 
+/* --3d's scenes (scene3d.c), on a made-up one of 16 by 12 pixels: a damaged
+ * file is refused; a ball is as high as the ramp it got on, and falls off it;
+ * a lamp is the picture its pixels are, whatever passes over some of them */
+static void test_scene(void)
+{
+    enum { W = 16, H = 12 };
+    static uint8_t raw[8192], file[8300];
+    uint8_t *p = raw;
+    #define U16(v) do { const unsigned v_ = (unsigned)(v); *p++ = (uint8_t)v_; *p++ = (uint8_t)(v_ >> 8); } while (0)
+    #define U32(v) do { const uint32_t w_ = (uint32_t)(v); U16(w_ & 0xFFFF); U16(w_ >> 16); } while (0)
+    #define F32(v) do { const float f_ = (float)(v); uint32_t u_; memcpy(&u_, &f_, 4); U32(u_); } while (0)
+    const int head[10] = { 3, W, H, 1, 1, 1, 1, 1, 2, 0 };        /* table 3: a lamp, a mesh, a flipper, a hole, two ramps */
+    for (int i = 0; i < 10; i++) U16(head[i]);
+    uint8_t *second = p, *first = p + W * H;
+    for (int i = 0; i < W * H; i++) { second[i] = first[i] = 40; first[2 * W * H - W * H + i] = 255; }
+    for (int y = 2; y < 6; y++) for (int x = 3; x < 9; x++) { first[y * W + x] = 50; second[y * W + x] = 60; }
+    first[3 * W + 6] = second[3 * W + 6] = 70;                    /* a wire over it */
+    memset(p + 2 * W * H, 255, W * H);
+    p += 3 * W * H;
+    U16(3); U16(2); U16(6); U16(4);
+    p += 6 * 4 * W * H;
+    F32(4); F32(10); F32(0.25f); F32(-0.5f);
+    F32(5); F32(12); F32(3); F32(5);
+    U16(0); U16(0); F32(1); F32(2); F32(3);
+    F32(0); F32(0); F32(8); F32(12); U32(3);                      /* along x = 2, up to 20 and on level */
+    F32(2); F32(0); F32(0);  F32(2); F32(10); F32(20);  F32(2); F32(12); F32(20);
+    F32(8); F32(0); F32(16); F32(12); U32(2);                     /* along x = 12, level at 30 */
+    F32(12); F32(0); F32(30);  F32(12); F32(12); F32(30);
+    uint8_t *mesh = p;
+    *p++ = S3_FLIP; *p++ = S3_NONE; *p++ = 9; *p++ = 0; *p++ = 1; p += 3;
+    F32(0.5f); F32(0); F32(0); U32(3); U32(1);
+    for (int i = 0; i < 24; i++) F32(i);
+    uint8_t *corner = p + 8;
+    U32(0); U32(1); U32(2);
+    const size_t n = (size_t)(p - raw);
+    static uint8_t hd[8300];
+    size_t len;
+    #define PACK() do { len = hd_file(hd, raw, n); memcpy(file + 16, hd + 12, len - 12); memcpy(file, "EP3D\1\0\0\0", 8); memcpy(file + 8, hd + 8, 4); \
+                        for (int i = 0; i < 4; i++) file[12 + i] = hd[len - 1 - i]; len += 4; } while (0)   /* its Adler-32 is zlib's own */
+    PACK();
+    const char *why = NULL;
+    Scene3d *s = scene3d_open(file, len, &why);
+    assert(s && s->table == 3 && s->w == W && s->h == H && s->nmesh == 1 && s->ni == 3 && s->mesh[0].entry == 9 && s->mesh[0].when == 1);
+    assert(s->flip[0][3] == -0.5f && s->plunger[3] == 5 && s->hole[0].at[2] == 3 && s->v[23] == 23);
+
+    float off;
+    assert(fabsf(scene3d_ramp_z(s, 0, 2, 5, &off) - 10) < 1e-4f && off < 1e-4f);
+    assert(fabsf(scene3d_ramp_z(s, 0, 5, 2.5f, &off) - 5) < 1e-4f && fabsf(off - 3) < 1e-4f);
+    S3Height t = { -1, 0, 0 };
+    scene3d_height(s, &t, 3, 1, 0, 0.005f);
+    assert(t.ramp == -1 && t.z == 0);
+    scene3d_height(s, &t, 3, 1, 1, 0.005f);                       /* on it at that one's door */
+    assert(t.ramp == 0 && fabsf(t.z - 2) < 1e-4f);
+    scene3d_height(s, &t, 11, 10, 1, 0.005f);                     /* the other is nearer now: still the one it got on */
+    assert(t.ramp == 0 && fabsf(t.z - 20) < 1e-4f);
+    scene3d_height(s, &t, 13, 10, 1, 0.005f);                     /* well off its own, but the other runs over it, 10 higher */
+    assert(t.ramp == 0 && fabsf(t.z - 20) < 1e-4f);
+    float *other = (float *)s->ramp[1].p;
+    other[2] = other[5] = 21;                                     /* as high as its own: the two meet, and it left by that one */
+    scene3d_height(s, &t, 13, 10, 1, 0.005f);
+    assert(t.ramp == 1 && t.z == 21);
+    other[2] = other[5] = 30;
+    t.ramp = 0; t.z = 20;
+    float before = t.z;
+    int falls = 0;
+    while (t.z > 0) { scene3d_height(s, &t, 11, 10, 0, 0.005f); assert(t.z < before); before = t.z; falls++; }
+    assert(t.ramp == -1 && falls > 5 && falls < 40);              /* 20 pixels, 36 mm: 86 ms */
+    scene3d_height(s, &t, 11, 10, 1, 0.005f);
+    assert(t.ramp == 1 && t.z == 30);
+
+    static uint8_t page[W * H], seen[2 * W * H];
+    uint8_t lamp[WATCH_LAMPS] = { 1 };
+    memcpy(page, first, W * H); scene3d_see_first(s, seen);
+    assert(!scene3d_see(s, page, NULL, 0, seen, lamp) && lamp[0] == 1);
+    memcpy(page, second, W * H);
+    page[2 * W + 3] = 99;                                         /* a ball's */
+    const int box[1][4] = { { 2, 1, 3, 3 } };
+    assert(scene3d_see(s, page, box, 1, seen, lamp) && lamp[0] == 0);
+    #define SEEN(x, y, v, which) (seen[2 * ((y) * W + (x))] == (v) && seen[2 * ((y) * W + (x)) + 1] == (which))
+    assert(SEEN(3, 2, 60, S3_SEEN_SECOND) && SEEN(8, 5, 60, S3_SEEN_SECOND));   /* under it as the rest */
+    assert(SEEN(6, 3, 70, S3_SEEN_SECOND));                       /* the wire says neither: with its lamp */
+    page[4 * W + 7] = 99;
+    assert(scene3d_see(s, page, box, 1, seen, lamp) && SEEN(7, 4, 99, S3_SEEN_ITSELF));
+    #undef SEEN
+    const int all[1][4] = { { 0, 0, W, H } };
+    memcpy(page, first, W * H);
+    assert(!scene3d_see(s, page, all, 1, seen, lamp) && lamp[0] == 0);   /* all of it covered: as it was */
+    scene3d_close(s);
+
+    file[13] ^= 1;
+    assert(!scene3d_open(file, len, &why) && strstr(why, "damaged"));
+    file[13] ^= 1;
+    assert(!scene3d_open(file, len / 2, &why) && strstr(why, "damaged"));
+    file[4] = 9;
+    assert(!scene3d_open(file, len, &why) && strstr(why, "version"));
+    assert(!scene3d_open(file, 8, &why));
+    corner[0] = 3;                                                /* a corner past the last */
+    PACK();
+    assert(!scene3d_open(file, len, &why) && strstr(why, "damaged"));
+    corner[0] = 2; mesh[0] = S3_FLIP + 1;                         /* the second flipper of one */
+    PACK();
+    assert(!scene3d_open(file, len, &why) && strstr(why, "damaged"));
+    mesh[0] = S3_FLIP; raw[0 + 16] = 9;                           /* more ramps than there can be */
+    PACK();
+    assert(!scene3d_open(file, len, &why) && strstr(why, "damaged"));
+    #undef U16
+    #undef U32
+    #undef F32
+    #undef PACK
+}
+
 int main(void)
 {
     g_cpu.mem = (uint8_t *)calloc(1, MEM_SIZE);
@@ -2414,6 +2536,7 @@ int main(void)
     test_hud();
     test_display_order();
     test_hd();
+    test_scene();
     test_vpx_import();
 #ifndef _WIN32
     test_dof_pipe();
