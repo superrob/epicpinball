@@ -209,6 +209,12 @@ takes under two minutes. If anything fails it stops with one sentence on what to
 do and writes the details to `setup.log`; running it again carries on from
 where it stopped.
 
+At the end Setup asks whether to build the optional [HD tables](docs/remaster.md#hd-tables)
+(`--hd`), [3D tables](docs/3d.md) (`--3d`) and [backbox art](docs/remaster.md#the-backbox)
+(`--backbox`, for a cabinet). All are made from your copy and only if you say yes;
+`py tools\assets.py` asks again later. The backbox art needs `rsvg-convert` (librsvg),
+which Setup does not install.
+
 ### On Linux
 
 The same game, built natively: gcc and SDL2, no Wine.
@@ -226,7 +232,9 @@ Ubuntu, Fedora and Arch and stops. It finds the game in `~/GOG Games` or
 upper-case names, fetches pcrecomp next to this folder, and runs
 `tools/discover.py`, which builds into `build-linux/`. On Debian 13 it
 settles in four rounds, about 85 seconds. After a change, `./build-linux.sh`
-rebuilds. `python3 tools/conformance.py` runs the checks against
+rebuilds. Both end by asking whether to build the HD tables, 3D tables and
+backbox art that are not built yet (`tools/assets.py`; `./build-linux.sh --no-assets` does not ask, nor
+does anything run without a terminal). `python3 tools/conformance.py` runs the checks against
 `build-linux/epicpinball`.
 
 ### On macOS
@@ -251,16 +259,16 @@ brew install cmake pkgconf sdl2 innoextract
 ./epicpinball.sh
 ```
 
-It builds into `build-macos/`; after a change, `./build-macos.sh` rebuilds,
+It builds into `build-macos/`, and asks about the HD, 3D and backbox art as on Linux;
+after a change, `./build-macos.sh` rebuilds,
 and `./epicpinball-config.sh` is the settings tool. On a Mac keyboard the
 F-keys need **Fn** (unless the system is set to use them as standard keys),
 F11 is the system's *Show Desktop*, so go fullscreen with **Option+Return**,
 and there is no PrtSc key.
 
 `--3d` ([docs](docs/3d.md)) works in a window too, and table 1 has been played
-in it; build the scenes
-with `work/hd/venv/bin/python tools/table3d.py $(seq 13)` (it needs numpy and
-Pillow). Its conformance checks need OpenGL without a display, which macOS has
+in it; say yes when
+setup asks, or run `python3 tools/assets.py --3d`. Its conformance checks need OpenGL without a display, which macOS has
 not, so they are skipped there.
 
 Not supported on macOS: a real DMD (`--dmd-device`) and DOF (`--dof`), whose

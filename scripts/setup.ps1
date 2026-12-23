@@ -11,6 +11,7 @@
     5. configure the build, then tools\discover.py: lift, build, play every
        table headless, lift again, until nothing new turns up
     6. put shortcuts in this folder: the game, and its settings tool
+    7. offer to build the HD tables, 3D tables and backbox art (tools\assets.py; not with -Yes)
 
   Every step is skipped when its result is already there, so running it again
   after a failure carries on from where it stopped. Details go to setup.log.
@@ -186,3 +187,5 @@ if (Test-Path $cfg) {
     Say "Ready: Epic Pinball Settings.lnk"
 }
 Say "Done. Double-click it to play. Shift keys flip, Space plunges, Alt+Enter toggles fullscreen."
+# the optional HD tables, 3D tables and backbox art: it asks first (not with -Yes), and the game is ready either way
+if (-not $Yes) { & $py tools\assets.py }

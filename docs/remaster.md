@@ -179,6 +179,10 @@ neither the playfield's nor the DMD's; `--backbox-display N` or
   ```sh
   python3 tools/backbox_art.py      # every table it has art for; or: tools/backbox_art.py 1
   ```
+
+  It needs numpy, Pillow, pycairo and librsvg's `rsvg-convert`. Setup and the
+  rebuild scripts offer to run it, and `python3 tools/assets.py --backbox`
+  does at any time.
 - **Your own picture** wins over both: `saves/backbox/table1.png` to
   `table13.png`, and `title.png` for the menus (PNG, JPG or BMP), fitted to
   the screen with black round it. The settings tool's *Your own pictures...*
@@ -228,6 +232,9 @@ only.
   retrace it waits for lasts 1.4 ms.
 
 ## HD tables
+
+Setup and the rebuild scripts offer to build these, and `python3 tools/assets.py --hd`
+does it at any time, fetching what it needs into `work/hd/`. By hand:
 
 ```sh
 work/hd/venv/bin/python tools/hd_tables.py     # once: work/hd/table1.hd .. table13.hd (but Enigma's)

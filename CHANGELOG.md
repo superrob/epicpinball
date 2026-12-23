@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Setup asks about the HD tables, 3D tables and backbox art**
+  (`tools/assets.py`): `setup.sh`,
+  `build-linux.sh` / `build-macos.sh` and `Setup.cmd` offer to build what is
+  not built, fetching the Python packages and the upscaler's model into
+  `work/hd/`. Nothing is asked with `--yes`, `--no-assets` or no terminal. While
+  building, it says which table it is on and about how long is left.
 - **The 3D tables on Windows**: `--3d` draws there as on Linux, with F8, the
   camera by mouse and PageUp/PageDown, cabinet mode, and its box in the
   settings tool. Tried with the Windows build under Wine, not yet on Windows.

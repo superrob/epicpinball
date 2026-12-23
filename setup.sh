@@ -12,6 +12,7 @@
 #   5. tools/discover.py: lift, build (build-linux/, on macOS build-macos/), play every table
 #      headless, lift again, until nothing new turns up
 #   6. leave a launcher here: epicpinball.sh
+#   7. offer to build the HD tables, 3D tables and backbox art (tools/assets.py; not with --yes)
 #
 #   ./setup.sh                    # look for the game
 #   ./setup.sh ~/games/pinball    # the folder holding PINBALL.EXE, or GOG's setup_*.exe
@@ -21,9 +22,10 @@
 # again carries on from where it stopped.
 set -e
 GAME=
+YES=
 while [ $# -gt 0 ]; do
   case "$1" in
-    --yes) ;;   # it never asks; accepted for the recomp launcher
+    --yes) YES=1 ;;   # ask nothing, as the recomp launcher runs it: none of the optional art
     --game-dir) GAME=$2; shift ;;
     *) GAME=$1 ;;
   esac
@@ -142,3 +144,4 @@ printf '#!/bin/sh\ncd "$(dirname "$0")" && exec %s/epicpinball "$@"\n' "$BUILD" 
 chmod +x epicpinball.sh
 step "[5/5] Ready: ./epicpinball.sh"
 say "Shift keys flip, Space plunges, Alt+Enter toggles fullscreen, F10 or right-click for settings."
+[ -n "$YES" ] || python3 tools/assets.py || true   # said why; the game is ready either way
