@@ -19,16 +19,29 @@
  *
  * Never vsync: the game waits for an emulated retrace 1.4 ms long on this
  * thread. The GPU does the work; the CPU's part is a few dozen calls.
+ *
+ * Only the window and its context differ between the systems: SDL's, or on
+ * Windows WGL's (below, "the window").
  */
 #include "gl3d.h"
 #include <math.h>
 #include <stddef.h>
-#ifndef _WIN32
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#undef near                             /* windows.h's own, as empty words */
+#undef far
+#define APIENTRY_ APIENTRY
+#else
 #include <SDL.h>
+#define APIENTRY_
+#endif
 
 /* ---- OpenGL, the part of it used here ------------------------------------------- */
 
-#define APIENTRY_
 enum {
     G_TRIANGLES = 4, G_DEPTH_TEST = 0xB71, G_BLEND = 0xBE2, G_UBYTE = 0x1401, G_UINT = 0x1405, G_FLOAT = 0x1406, G_RGBA = 0x1908,
     G_BGRA = 0x80E1, G_RED = 0x1903, G_NEAREST = 0x2600, G_LINEAR = 0x2601, G_LINEAR_MIP_LINEAR = 0x2703,
@@ -70,9 +83,164 @@ enum {
 GL_LIST(X)
 #undef X
 
+/* ---- the window ----------------------------------------------------------------------
+ * window_open: a context in the player's window, current, never vsync.
+ * window_hidden: one with a window nobody sees, for gl3d_shot. */
+#ifdef _WIN32
+
+/* The 3D draws into a child of the player's window, over all of it, shown only
+ * while there is a scene: Direct3D's flat pictures (present.c) keep the window
+ * itself, and no window is drawn into by both. The child is disabled, so that
+ * the mouse stays the parent's. */
+static HWND over, child;                /* the player's window, ours in it; `over` NULL: child is by itself */
+static HDC dc;
+static HGLRC glc;
+
+static const char *window_why(void)
+{
+    static char s[48];
+    snprintf(s, sizeof s, "Windows error %lu", (unsigned long)GetLastError());
+    return s;
+}
+
+static int window_ready(void) { return glc != NULL; }
+
+/* wglGetProcAddress knows only what came after OpenGL 1.1; the DLL has the rest */
+static void *window_proc(const char *name)
+{
+    void *p = (void *)wglGetProcAddress(name);
+    if ((INT_PTR)p >= -1 && (INT_PTR)p <= 3) p = (void *)GetProcAddress(GetModuleHandleA("opengl32.dll"), name);
+    return p;
+}
+
+static void window_drop(void)
+{
+    if (glc) { wglMakeCurrent(NULL, NULL); wglDeleteContext(glc); }
+    if (dc) ReleaseDC(child, dc);
+    if (child) DestroyWindow(child);
+    glc = NULL; dc = NULL; child = over = NULL;
+}
+
+static int window_context(HWND parent)
+{
+    static const char name[] = "epicpinball-3d";
+    WNDCLASSA wc = { 0 };
+    wc.style = CS_OWNDC; wc.lpfnWndProc = DefWindowProcA; wc.hInstance = GetModuleHandleA(NULL); wc.lpszClassName = name;
+    RegisterClassA(&wc);                               /* twice is once */
+    over = parent;
+    if (over) SetWindowLongA(over, GWL_STYLE, GetWindowLongA(over, GWL_STYLE) | WS_CLIPCHILDREN);
+    child = CreateWindowExA(WS_EX_NOPARENTNOTIFY, name, "",
+                            (over ? WS_CHILD | WS_DISABLED : WS_POPUP) | WS_CLIPSIBLINGS | WS_CLIPCHILDREN,
+                            0, 0, 16, 16, over, NULL, wc.hInstance, NULL);
+    if (!child || !(dc = GetDC(child))) return 0;
+    PIXELFORMATDESCRIPTOR pf = { 0 };
+    pf.nSize = sizeof pf; pf.nVersion = 1; pf.iPixelType = PFD_TYPE_RGBA; pf.cColorBits = 32;
+    pf.dwFlags = PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER;
+    const int n = ChoosePixelFormat(dc, &pf);
+    if (!n || !SetPixelFormat(dc, n, &pf)) return 0;
+    /* a context of the old kind first: only through one is the 3.3 kind asked for */
+    const HGLRC first = wglCreateContext(dc);
+    if (!first || !wglMakeCurrent(dc, first)) { if (first) wglDeleteContext(first); return 0; }
+    typedef HGLRC (WINAPI *make_fn)(HDC, HGLRC, const int *);
+    const make_fn make = (make_fn)(void *)wglGetProcAddress("wglCreateContextAttribsARB");
+    static const int core33[] = { 0x2091, 3, 0x2092, 3, 0x9126, 1, 0x2094, 2, 0 };   /* major, minor, core, forward */
+    glc = make ? make(dc, NULL, core33) : NULL;
+    wglMakeCurrent(NULL, NULL);
+    wglDeleteContext(first);
+    if (!glc || !wglMakeCurrent(dc, glc)) return 0;
+    typedef BOOL (WINAPI *every_fn)(int);
+    const every_fn every = (every_fn)(void *)wglGetProcAddress("wglSwapIntervalEXT");
+    if (every) every(0);
+    return 1;
+}
+
+static int window_open(void *window)
+{
+    if (window_context((HWND)window)) return 1;
+    window_drop();
+    return 0;
+}
+
+static int window_hidden(void) { return window_open(NULL); }
+static int window_current(void) { return wglMakeCurrent(dc, glc); }
+
+/* The player's window's size, ours made that and shown */
+static void window_size(int *w, int *h)
+{
+    RECT r = { 0 }, c = { 0 };
+    GetClientRect(over, &r);
+    *w = r.right; *h = r.bottom;
+    if (r.right <= 0 || r.bottom <= 0) return;
+    GetClientRect(child, &c);
+    if (c.right != r.right || c.bottom != r.bottom) SetWindowPos(child, HWND_TOP, 0, 0, r.right, r.bottom, SWP_NOACTIVATE);
+    if (!(GetWindowLongA(child, GWL_STYLE) & WS_VISIBLE)) ShowWindow(child, SW_SHOWNA);
+}
+
+static void window_swap(void) { SwapBuffers(dc); }
+
+void gl3d_hide(void)
+{
+    if (over && child && (GetWindowLongA(child, GWL_STYLE) & WS_VISIBLE)) ShowWindow(child, SW_HIDE);
+}
+
+#else /* SDL: its renderer and this take turns in the one window */
+
+static SDL_Window *win;                 /* the player's, or one of ours nobody sees */
+static SDL_GLContext ctx;
+static int win_ours;
+
+static const char *window_why(void) { return SDL_GetError(); }
+static int window_ready(void) { return ctx != NULL; }
+static void *window_proc(const char *name) { return SDL_GL_GetProcAddress(name); }
+
+static void window_drop(void)
+{
+    if (ctx) SDL_GL_DeleteContext(ctx);                /* and all in it */
+    if (win_ours && win) SDL_DestroyWindow(win);
+    ctx = NULL; win = NULL;
+}
+
+static SDL_GLContext context(SDL_Window *w)
+{
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG);
+    SDL_GL_SetAttribute(SDL_GL_SHARE_WITH_CURRENT_CONTEXT, 0);
+    return SDL_GL_CreateContext(w);
+}
+
+static int window_open(void *window)
+{
+    win = window;
+    ctx = context(win);
+    if (!ctx) return 0;
+    SDL_GL_SetSwapInterval(0);
+    return 1;
+}
+
+static int window_hidden(void)                         /* SDL's driver that shows nothing */
+{
+    const char *was = getenv("SDL_VIDEODRIVER");
+    if (!was) setenv("SDL_VIDEODRIVER", "offscreen", 1);
+    if (SDL_InitSubSystem(SDL_INIT_VIDEO) == 0)
+        win = SDL_CreateWindow("", 0, 0, 16, 16, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+    if (!was) unsetenv("SDL_VIDEODRIVER");
+    win_ours = 1;
+    if (win) ctx = context(win);
+    return ctx != NULL;
+}
+
+static int window_current(void) { return SDL_GL_MakeCurrent(win, ctx) == 0; }
+static void window_size(int *w, int *h) { SDL_GL_GetDrawableSize(win, w, h); }
+static void window_swap(void) { SDL_GL_SwapWindow(win); }
+void gl3d_hide(void) {}
+
+#endif
+
 static int load(void)
 {
-    #define X(r, n, a) if (!(*(void **)&gl##n = SDL_GL_GetProcAddress("gl" #n))) { fprintf(stderr, "[3d] OpenGL has no gl" #n "\n"); return 0; }
+    #define X(r, n, a) if (!(*(void **)&gl##n = window_proc("gl" #n))) { fprintf(stderr, "[3d] OpenGL has no gl" #n "\n"); return 0; }
     GL_LIST(X)
     #undef X
     return 1;
@@ -317,9 +485,7 @@ static const char k_post_fs[] = SL(
 
 enum { P_PAGE, P_SHADOW, P_SCENE, P_HALO, P_POST, PROGS };
 
-static SDL_Window *win;                /* the player's, or one of ours nobody sees (gl3d_shot) */
-static SDL_GLContext ctx;
-static int ours, failed;               /* that window is ours; it did not work: not tried again */
+static int ours, failed;               /* the window is one of ours (gl3d_shot); it did not work: not tried again */
 static unsigned prog[PROGS], empty_vao;
 static unsigned shade_tex, shade_fbo;
 static unsigned ms_fbo, ms_col, ms_depth, hdr_fbo, hdr_tex, halo_fbo, halo_tex;
@@ -416,29 +582,15 @@ static int prepare(void)
     return 1;
 }
 
-static SDL_GLContext context(SDL_Window *w)
-{
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG);
-    SDL_GL_SetAttribute(SDL_GL_SHARE_WITH_CURRENT_CONTEXT, 0);
-    return SDL_GL_CreateContext(w);
-}
-
 int gl3d_open(void *window)
 {
     if (failed) return 0;
-    if (ctx) return 1;
-    win = window;
-    ctx = context(win);
-    if (!ctx) fprintf(stderr, "[3d] no OpenGL 3.3 (%s): the game's own picture\n", SDL_GetError());
+    if (window_ready()) return 1;
+    if (!window_open(window)) fprintf(stderr, "[3d] no OpenGL 3.3 (%s): the game's own picture\n", window_why());
     else {
-        SDL_GL_SetSwapInterval(0);
         if (prepare()) return 1;
         fprintf(stderr, "[3d] the game's own picture\n");
-        SDL_GL_DeleteContext(ctx);
-        ctx = NULL;
+        window_drop();
     }
     failed = 1;
     return 0;
@@ -915,13 +1067,13 @@ static int picture(const Scene3d *s, const Pose3d *p, const Gl3dFlat *board, con
 
 int gl3d_draw(const Scene3d *s, const Pose3d *p, const Gl3dFlat *board, const Gl3dHow *how)
 {
-    if (!ctx || failed || ours) return 0;
+    if (!window_ready() || failed || ours) return 0;
     int w, h;
-    if (SDL_GL_MakeCurrent(win, ctx)) { failed = 1; fprintf(stderr, "[3d] %s: the game's own picture\n", SDL_GetError()); return 0; }
-    SDL_GL_GetDrawableSize(win, &w, &h);
+    if (!window_current()) { failed = 1; fprintf(stderr, "[3d] %s: the game's own picture\n", window_why()); return 0; }
+    window_size(&w, &h);
     if (w <= 0 || h <= 0) return 1;
     if (!picture(s, p, board, how, 0, w, h)) { failed = 1; fprintf(stderr, "[3d] the game's own picture\n"); return 0; }
-    SDL_GL_SwapWindow(win);
+    window_swap();
     return 1;
 }
 
@@ -930,21 +1082,15 @@ int gl3d_shot(const Scene3d *s, const Pose3d *p, const Gl3dFlat *board, const Gl
     static unsigned fbo, tex;
     static int fw, fh;
     if (failed) return 0;
-    if (!ctx) {                                        /* SDL's driver that shows nothing */
-        const char *was = getenv("SDL_VIDEODRIVER");
-        if (!was) setenv("SDL_VIDEODRIVER", "offscreen", 1);
-        if (SDL_InitSubSystem(SDL_INIT_VIDEO) == 0)
-            win = SDL_CreateWindow("", 0, 0, 16, 16, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
-        if (!was) unsetenv("SDL_VIDEODRIVER");
-        if (win) ctx = context(win);
+    if (!window_ready()) {
         ours = 1;
-        if (!ctx || !prepare()) {
-            fprintf(stderr, "[3d] no OpenGL 3.3 without a display (%s): the game's own picture\n", SDL_GetError());
+        if (!window_hidden() || !prepare()) {
+            fprintf(stderr, "[3d] no OpenGL 3.3 without a display (%s): the game's own picture\n", window_why());
             failed = 1;
             return 0;
         }
     }
-    if (SDL_GL_MakeCurrent(win, ctx)) return 0;
+    if (!window_current()) return 0;
     if (!fbo || fw != w || fh != h) {
         if (fbo) { glDeleteFramebuffers(1, &fbo); glDeleteTextures(1, &tex); }
         glActiveTexture(G_TEXTURE0);
@@ -968,18 +1114,7 @@ int gl3d_shot(const Scene3d *s, const Pose3d *p, const Gl3dFlat *board, const Gl
 
 void gl3d_close(void)
 {
-    if (ctx) SDL_GL_DeleteContext(ctx);                /* and all in it */
-    if (ours && win) SDL_DestroyWindow(win);
-    ctx = NULL; win = NULL; have = NULL;
+    window_drop();
+    have = NULL;
     failed = 1;
 }
-
-#else /* Windows: not drawn there yet */
-
-int  gl3d_open(void *window) { (void)window; fprintf(stderr, "[3d] --3d is not drawn on Windows yet: the game's own picture\n"); return 0; }
-int  gl3d_draw(const Scene3d *s, const Pose3d *p, const Gl3dFlat *b, const Gl3dHow *v) { (void)s; (void)p; (void)b; (void)v; return 0; }
-int  gl3d_shot(const Scene3d *s, const Pose3d *p, const Gl3dFlat *b, const Gl3dHow *v, int w, int h, uint32_t *o)
-{ (void)s; (void)p; (void)b; (void)v; (void)w; (void)h; (void)o; return 0; }
-void gl3d_close(void) {}
-
-#endif

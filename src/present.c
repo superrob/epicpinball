@@ -360,6 +360,12 @@ void present_close(void)
     for (int i = 0; i < WINDOWS; i++) if (d.win[i].hwnd) present_forget(d.win[i].hwnd);
 }
 
+/* A window that has a child drawn into by another (--3d, gl3d.c): the old,
+ * copying kind of swap chain, which keeps to its own part of the window as
+ * GDI does. The flip kind takes all of it. */
+static HWND blt_hwnd;
+void present_blt(HWND hw) { blt_hwnd = hw; }
+
 int present_window(HWND hw, const uint32_t *f, int w, int h, double aspect, const Present *s)
 {
     if (!init()) return 0;
@@ -383,6 +389,7 @@ int present_window(HWND hw, const uint32_t *f, int w, int h, double aspect, cons
         sd.SampleDesc.Count = 1;
         sd.Windowed = TRUE;
         sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+        if (hw == blt_hwnd) { sd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD; sd.BufferCount = 1; }
         HRESULT hr = ID3D11Device_QueryInterface(d.dev, &IID_IDXGIDevice, (void **)&xd);
         if (SUCCEEDED(hr)) hr = IDXGIDevice_GetAdapter(xd, &ad);
         if (SUCCEEDED(hr)) hr = IDXGIAdapter_GetParent(ad, &IID_IDXGIFactory, (void **)&fa);

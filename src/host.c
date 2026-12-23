@@ -268,6 +268,7 @@ void present_rect(int cw, int ch, int w, int h, double aspect, int mode, int fil
 #ifdef _WIN32
 int  present_window(HWND hw, const uint32_t *f, int w, int h, double aspect, const Present *s);
 void present_forget(HWND hw);
+void present_blt(HWND hw);                             /* --3d's: a child of it is drawn into too */
 void present_close(void);
 #else
 int  present_window(SDL_Window *wnd, const uint32_t *f, int w, int h, double aspect, const Present *s);
@@ -756,6 +757,43 @@ static void command(int id)
     settings_save();
 }
 
+/* --3d's camera, in a window: `by` degrees higher; kept: written to the ini, as F8's light is. A cabinet's
+ * view is from the player's own eyes ([cabinet] eye_*), not this. */
+static void camera_turn(float by)
+{
+    camera += by;
+    camera = camera < GL3D_TILT_MIN ? GL3D_TILT_MIN : camera > GL3D_TILT_MAX ? GL3D_TILT_MAX : camera;
+    g_opt.camera = NULL;
+}
+
+static void camera_keep(void)
+{
+    char v[8];
+    camera = (float)(int)(camera + 0.5f);
+    snprintf(v, sizeof v, "%d", (int)camera);
+    if (*ini) ini_set(ini, "display", "camera_angle", v);
+}
+
+/* --3d's picture of the playfield, in its window; 0: there is none, the flat one is to be shown */
+static int paint_scene(void)
+{
+    if (scene) {
+        const Gl3dHow how = scene_how();
+        const uint64_t t = host_us();
+        if (gl3d_draw(scene, &pose, scene_board(), &how)) {
+            const uint32_t us = (uint32_t)(host_us() - t);
+            scene_n++; scene_us += us;
+            if (us > scene_most) scene_most = us;
+            if (us > 5000) trace("[3d] picture %lu took %lu us\n", (unsigned long)scene_n, (unsigned long)us);
+            return 1;
+        }
+        g_opt.scene = 0;                               /* it says why */
+        scene = NULL;
+    }
+    gl3d_hide();
+    return 0;
+}
+
 #ifdef _WIN32
 static HWND wnd;                       /* with --cabinet, the playfield */
 static BITMAPINFO bmi;
@@ -845,10 +883,19 @@ static void show(HWND hw, const uint32_t *px, int w, int h, double aspect, const
 
 static void paint(void)
 {
+    if (paint_scene()) return;
     Present v = playfield_how();
     int w, h;
     const uint32_t *px = view(&w, &h, &v, 1);
     show(wnd, px, w, h, frame_aspect, &v);
+}
+
+/* --3d in the playfield's window, once it is there and before it is drawn into */
+static void scene_open(void)
+{
+    if (!g_opt.scene) return;
+    present_blt(wnd);
+    if (!gl3d_open(wnd)) g_opt.scene = 0;
 }
 
 static void menu(int x, int y);
@@ -857,6 +904,7 @@ static void menu(int x, int y);
 int host_hotkey(int sc, int down)
 {
     if (g_opt.cabinet && (sc == 0x3F || sc == 0x40)) { if (down) command(sc == 0x3F ? ID_STRETCH : ID_TURN); return 1; }
+    if (g_opt.scene && sc == 0x42) { if (down) command(ID_ROOM); return 1; }   /* F8 */
     if (sc != 0x41 && (sc < 0x43 || sc > 0x44) && sc != 0x57 && sc != 0x58) return 0;
     if (!down) return 1;
     if (sc == 0x41) command(ID_WHOLE);
@@ -887,6 +935,11 @@ static void menu(int x, int y)
         AppendMenuA(m, MF_STRING | (S.stretch ? MF_CHECKED : 0), ID_STRETCH, "Stretch the playfield\tF5");
     } else
         AppendMenuA(m, MF_STRING | (S.whole ? MF_CHECKED : 0), ID_WHOLE, "Whole table\tF7");
+    if (g_opt.scene) {                             /* --3d: its own; the camera is the mouse's and PageUp/Down's */
+        char light[48];
+        snprintf(light, sizeof light, "Room light (now %d%%)\tF8", room);
+        AppendMenuA(m, MF_STRING, ID_ROOM, light);
+    }
     AppendMenuA(m, MF_POPUP, (UINT_PTR)look, "Colour\tF9");
     AppendMenuA(m, MF_POPUP, (UINT_PTR)sc, "Scaling\tF12");
     AppendMenuA(m, MF_POPUP, (UINT_PTR)bars, "Beside the picture");
@@ -931,6 +984,7 @@ static LRESULT board_hit(HWND h, LPARAM lp)
 
 static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
+    static int dragging, dragged, drag_y;
     const int is_board = board.wnd && h == board.wnd, is_bbox = bbox.wnd && h == bbox.wnd;
     switch (m) {
     case WM_CLOSE:
@@ -967,6 +1021,11 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             if (!up && !(lp & (1 << 30))) command(wp == VK_F5 ? ID_STRETCH : ID_TURN);
             return 0;
         }
+        if (g_opt.scene && wp == VK_F8) { if (!up && !(lp & (1 << 30))) command(ID_ROOM); return 0; }
+        if (g_opt.scene && !g_opt.cabinet && (wp == VK_PRIOR || wp == VK_NEXT) && (lp & (1 << 24))) {   /* not the number pad's */
+            if (!up) { camera_turn(wp == VK_PRIOR ? 2.0f : -2.0f); camera_keep(); }    /* held: it goes on */
+            return 0;
+        }
         if (wp == VK_F7 || (wp >= VK_F9 && wp <= VK_F12)) {
             if (up) return 0;
             if (wp == VK_F7) command(ID_WHOLE);
@@ -982,6 +1041,23 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return 0;
     }
     case WM_SYSCHAR: return 0;                       /* no menu beep on Alt */
+    case WM_LBUTTONDOWN:                             /* --3d on a desktop: the camera, by the mouse */
+        if (h != wnd || !g_opt.scene || g_opt.cabinet) break;
+        dragging = 1; dragged = 0; drag_y = (short)HIWORD(lp);
+        SetCapture(h);
+        return 0;
+    case WM_MOUSEMOVE:
+        if (!dragging || h != wnd || (short)HIWORD(lp) == drag_y) break;
+        camera_turn(((short)HIWORD(lp) - drag_y) * 0.15f);    /* pulled down, the table tips towards the player */
+        drag_y = (short)HIWORD(lp); dragged = 1;
+        return 0;
+    case WM_LBUTTONUP:
+        if (dragging) ReleaseCapture();
+        break;
+    case WM_CAPTURECHANGED:                          /* let go, or taken: written then */
+        if (dragged) camera_keep();
+        dragging = dragged = 0;
+        break;
     case WM_CONTEXTMENU: {                           /* the game has no mouse: right-click is ours */
         POINT p = { (short)LOWORD(lp), (short)HIWORD(lp) };
         if (p.x == -1 && p.y == -1) { RECT r; GetWindowRect(h, &r); p.x = r.left + 40; p.y = r.top + 40; }
@@ -989,7 +1065,7 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return 0;
     }
     case WM_ACTIVATE:
-        if (LOWORD(wp) != WA_INACTIVE) pad_load();   /* controller.ini may have been edited */
+        if (LOWORD(wp) != WA_INACTIVE) { pad_load(); scene_settings(); }   /* the files may have been saved meanwhile */
         break;
     case WM_EXITSIZEMOVE:
         if (is_bbox) break;
@@ -1160,6 +1236,7 @@ static void cabinet_open(HINSTANCE hi)
     wnd = CreateWindowExA(0, "epicpinball", "Epic Pinball", WS_POPUP, p.left, p.top, p.right - p.left,
                           p.bottom - p.top, NULL, NULL, hi, NULL);
     if (!wnd) fatal("the playfield window: error %lu", (unsigned long)GetLastError());
+    scene_open();
 
     /* the scoreboard first, the playfield last, which gets the keys */
     compose_view();
@@ -1218,6 +1295,7 @@ static void desktop_open(HINSTANCE hi)
     wnd = CreateWindowA("epicpinball", "Epic Pinball", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
                         x, y, w, h, NULL, NULL, hi, NULL);
     GetWindowRect(wnd, &win_rect);
+    scene_open();
     if (g_opt.dmd) {                               /* --dmd: a window of its own, beside */
         RECT r = { 0, 0, DMD_W * 6, DMD_H * 6 };
         AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
@@ -1309,6 +1387,7 @@ static void window_close(void)
     if (wout) { waveOutReset(wout); waveOutClose(wout); }
     if (wnd) {
         settings_save();
+        gl3d_close();
         present_close();
         if (board.wnd) DestroyWindow(board.wnd);
         if (bbox.wnd) DestroyWindow(bbox.wnd);
@@ -1399,23 +1478,6 @@ static void set_fullscreen(int on)
 }
 
 static void board_aside(int aside);
-
-/* --3d's camera, in a window: `by` degrees higher; kept: written to the ini, as F8's light is. A cabinet's
- * view is from the player's own eyes ([cabinet] eye_*), not this. */
-static void camera_turn(float by)
-{
-    camera += by;
-    camera = camera < GL3D_TILT_MIN ? GL3D_TILT_MIN : camera > GL3D_TILT_MAX ? GL3D_TILT_MAX : camera;
-    g_opt.camera = NULL;
-}
-
-static void camera_keep(void)
-{
-    char v[8];
-    camera = (float)(int)(camera + 0.5f);
-    snprintf(v, sizeof v, "%d", (int)camera);
-    if (*ini) ini_set(ini, "display", "camera_angle", v);
-}
 
 /* SDL has no popup menus: the settings and keys, with buttons for what no key does */
 static void menu(void)
@@ -1722,21 +1784,9 @@ static void cabinet_event(const SDL_WindowEvent *e)
 /* The playfield's picture into its window */
 static void paint(void)
 {
+    if (paint_scene()) return;
     Present v = playfield_how();
     int w, h;
-    if (scene) {
-        const Gl3dHow how = scene_how();
-        const uint64_t t = host_us();
-        if (gl3d_draw(scene, &pose, scene_board(), &how)) {
-            const uint32_t us = (uint32_t)(host_us() - t);
-            scene_n++; scene_us += us;
-            if (us > scene_most) scene_most = us;
-            if (us > 5000) trace("[3d] picture %lu took %lu us\n", (unsigned long)scene_n, (unsigned long)us);
-            return;
-        }
-        g_opt.scene = 0;                               /* it says why */
-        scene = NULL;
-    }
     const uint32_t *px = view(&w, &h, &v, 1);
     present_window(wnd, px, w, h, frame_aspect, &v);
 }

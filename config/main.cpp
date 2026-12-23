@@ -74,6 +74,16 @@ static bool exists(const std::string &p)
     return f != nullptr;
 }
 
+/* --3d: has tools/table3d.py built any table's scene? */
+static bool scenes_built()
+{
+    for (int n = 1; n <= 13; n++) {
+        const std::string at = "work/3d/table" + std::to_string(n);
+        if (exists(at + ".e3d") || exists(at + "-hd.e3d")) return true;
+    }
+    return false;
+}
+
 #ifdef _WIN32
 static uint32_t ticks() { return (uint32_t)GetTickCount64(); }
 #else
@@ -772,11 +782,10 @@ static void page_modes()
              "is where the game has it at that moment. Only the ball; it needs HD tables.");
     ImGui::EndDisabled();
     ImGui::Unindent();
-#ifndef _WIN32
     mode_box(8, "3D tables (--3d)",
-             "The table as a lit 3D scene, at your display's frame rate; the game under it is the same. Tables 1 and 2 so far "
-             "(docs/3d.md); the others show their own picture. With HD tables on, in the upscaled art.",
-             exists("work/3d/table1.e3d") || exists("work/3d/table1-hd.e3d") || exists("work/3d/table2.e3d") || exists("work/3d/table2-hd.e3d"), "no 3D tables yet: tools/table3d.py builds them (docs/3d.md)");
+             "The table as a lit 3D scene, at your display's frame rate; the game under it is the same. A table whose scene is "
+             "not built shows its own picture. With HD tables on, in the upscaled art.",
+             scenes_built(), "no 3D tables yet: tools/table3d.py builds them (docs/3d.md)");
     ImGui::Indent();
     ImGui::BeginDisabled(!g_s.mode[8]);
     ImGui::SetNextItemWidth(260);
@@ -798,7 +807,6 @@ static void page_modes()
     }
     ImGui::EndDisabled();
     ImGui::Unindent();
-#endif
 
     ImGui::Spacing();
     mode_bar();

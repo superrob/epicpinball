@@ -24,11 +24,14 @@ typedef struct {
 #define GL3D_TILT_MAX 90
 #define GL3D_HUD 128
 
-/* Into `window` (an SDL_Window *) from here on; 0 and says why when it
- * cannot. The window's own SDL renderer is made first (present_prepare): the
- * two take turns, each in a context of its own. */
+/* Into `window` (an SDL_Window *, on Windows an HWND) from here on; 0 and says
+ * why when it cannot. With SDL the window's own renderer is made first
+ * (present_prepare): the two take turns, each in a context of its own. On
+ * Windows a child window over it is drawn into, and Direct3D keeps the window
+ * (present.c, present_blt). */
 int  gl3d_open(void *window);
 int  gl3d_draw(const Scene3d *s, const Pose3d *p, const Gl3dFlat *board, const Gl3dHow *how);   /* a picture, shown; 0: could not */
 /* The same into memory, w x h, with no window and no display; 0: could not */
 int  gl3d_shot(const Scene3d *s, const Pose3d *p, const Gl3dFlat *board, const Gl3dHow *how, int w, int h, uint32_t *out);
+void gl3d_hide(void);                              /* the window is to show a flat picture again */
 void gl3d_close(void);

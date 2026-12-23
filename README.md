@@ -57,7 +57,7 @@ conformance harness passes 154/154 on Linux.**
 | A 128x32 DMD (`--dmd` in a window, `--dmd-device` on a real DMD through libdmdutil; Linux and Windows) | ✅ on a real cabinet with a ZeDMD, on table 1; all 13 tables headless; `--dmd-device` on Windows: every table on a cabinet's ZeDMD on `--autoplay`, and high-score initials entered on it |
 | The settings tool, `epicpinball-config` (Linux and Windows) | ✅ on a real cabinet (Linux); on Windows: on a cabinet, its pages drawn and the Pinscape Pico read live; its import, *+ press*, calibration and speaker test not yet |
 | The display's frame rate, `--fps` with `--hd`: the ball where it is in each picture (Linux and Windows) | headless on tables 1 and 9 (the same game, the picture `--hd`'s but for the ball), the ball's drawing checked against the page on all 12 tables; in a window at 240 pictures a second on Linux and, for the Windows build, under Wine, where the game kept its pace; the motion judged good by eye on a 240 Hz desktop screen and on a real cabinet's 180 Hz playfield (Linux, table 1) |
-| **Conformance** ([docs](docs/conformance.md)) | **206/206** on Linux (Windows skips the 11 cabinet, 8 backbox and 13 `--3d` checks, and has not run the 10 feedback or the 18 HD ones) |
+| **Conformance** ([docs](docs/conformance.md)) | **206/206** on Linux (Windows skips the 11 cabinet and 8 backbox checks, and has not run the 10 feedback or the 18 HD ones; the 13 `--3d` ones pass with the Windows build under Wine) |
 
 Everything marked ✅ was seen working in scripted headless runs, which the
 conformance harness repeats. The sound was checked by measurement — a stereo
@@ -77,7 +77,7 @@ off with `--classic`. Details in [docs/remaster.md](docs/remaster.md).
   scrolling, with the scoreboard under it. Not redrawn — the game keeps the
   entire table in video memory and only ever showed part of it; this shows
   the rest. Made for a tall window or a monitor turned on its side.
-- **A 3D table** (`--3d`, Super Android and Pot of Gold so far, Linux): the same game drawn as
+- **A 3D table** (`--3d`, all 13 tables): the same game drawn as
   a lit scene built from your copy's own art, in the desktop window or, in a
   cabinet, as a player at its foot would see it. F8 dims the room.
   [How](docs/3d.md).
@@ -313,7 +313,7 @@ actions ([docs](docs/cabinet-feedback.md#keys-and-buttons)).
 | `--dmd-display N` | with `--cabinet --dmd`: the DMD fills display N, a monitor of its own (`[cabinet] dmd_display`; default: a window) |
 | `--hd` | a table's page at four times its size, in `--cabinet` and the whole table: build the pages first, `tools/hd_tables.py` ([docs](docs/remaster.md#hd-tables)) |
 | `--fps`, `--fps-rate N` | with `--hd`: as many pictures a second as the display shows (or N), the ball in each where it is at that moment ([docs](docs/remaster.md#the-displays-frame-rate)) |
-| `--3d` | the tables as lit 3D scenes (Linux, macOS): build them first, `tools/table3d.py` ([docs](docs/3d.md)) |
+| `--3d` | the tables as lit 3D scenes (OpenGL 3.3): build them first, `tools/table3d.py` ([docs](docs/3d.md)) |
 | `--camera N` | with `--3d` in a window: the camera's angle above the playfield, 25 to 90 degrees (`[display] camera_angle`; default 44) |
 | `--room-light N` | with `--3d`: the room's light in percent, 10 to 150 (`[display] room_light`; F8) |
 | `--eye UP,BACK` | with `--3d --cabinet`: where the player's eyes are, in percent of the table's length (`[cabinet] eye_height`, `eye_distance`; default 100,60) |

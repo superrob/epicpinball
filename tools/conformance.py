@@ -921,10 +921,10 @@ def main():
             print(f'SKIP  hd: tools/hd_tables.py needs numpy and Pillow ({HD_CHECKS} checks)')
         else:
             results += scenario_hd(sub('hd'))
-        scene = scenario_scene(sub('scene')) if hd_tool() and os.name != 'nt' else None
+        scene = scenario_scene(sub('scene')) if hd_tool() else None
         if scene is None:
             skipped += SCENE_CHECKS
-            print(f'SKIP  3d: Linux, numpy and Pillow, and OpenGL 3.3 ({SCENE_CHECKS} checks)')
+            print(f'SKIP  3d: numpy and Pillow, and OpenGL 3.3 ({SCENE_CHECKS} checks)')
         else:
             results += scene
         results += scenario_setup(sub('setup'))

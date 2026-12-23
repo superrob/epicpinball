@@ -7,6 +7,10 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **The 3D tables on Windows**: `--3d` draws there as on Linux, with F8, the
+  camera by mouse and PageUp/PageDown, cabinet mode, and its box in the
+  settings tool. Tried with the Windows build under Wine, not yet on Windows.
+  `tools/table3d.py` with no table named builds all 13.
 - **All 13 tables in 3D** (`tools/table3d.py $(seq 13)`): tables 3 to 13
   joined the first two, with their ramps, wires, holes and targets from their
   own art. On Enigma the things of each level rise as the game puts them down,
@@ -23,7 +27,7 @@ All notable changes to this project are documented here. The format follows
 - **The 3D table's camera angle**, in a window: drag with the mouse or press
   PageUp and PageDown, from 25 degrees above the playfield to straight down
   (`--camera N`, `[display] camera_angle`, a slider in the settings tool).
-- **A 3D table** (`--3d`; `3d` in `[modes]`; Linux, optional): the same game, drawn as a lit 3D scene that `tools/table3d.py`
+- **A 3D table** (`--3d`; `3d` in `[modes]`; optional): the same game, drawn as a lit 3D scene that `tools/table3d.py`
   builds from your copy, in the upscaled art with `--hd`. In a cabinet it is
   what a player at the table's foot sees through the display, turned (F6)
   and stretched (F5) as the flat one, with the eyes' place set by `--eye` or

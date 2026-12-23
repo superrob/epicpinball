@@ -47,7 +47,7 @@
  *   --3d              the table as a lit 3D scene, in the window: the game is the same, only drawn
  *                     anew, at the display's rate (or --fps-rate); the score and the messages on a
  *                     DMD over it. With --hd in its upscaled art. The scenes tools/table3d.py
- *                     builds of your copy, work/3d/ (tables 1, 2 so far; Linux). With --cabinet: as
+ *                     builds of your copy, work/3d/. With --cabinet: as
  *                     seen through the display by a player at its foot (docs/3d.md)
  *   --room-light N    with --3d, the room's light in percent, 10 to 150 (F8 steps through it)
  *   --camera N        with --3d in a window, the camera's height as an angle above the playfield, 25 to 90
@@ -342,11 +342,7 @@ int main(int argc, char **argv)
     if (g_opt.dmd || g_opt.dmd_device || g_opt.cabinet) dmd_wanted();   /* a cabinet hides keyboard messages */
     if (g_opt.ssf) { ssf_wanted(); watch_wanted(); }              /* SSF places sounds by what watch.c follows */
     if (g_opt.backbox) backbox_wanted();
-#ifdef _WIN32
-    const char *no = "it is not drawn on Windows yet";
-#else
     const char *no = g_opt.classic ? "it does not go with --classic" : NULL;
-#endif
     if (g_opt.scene && no) {
         if (mode_ini[8]) mode_skip(8, no);
         else { fprintf(stderr, "--3d: %s\n", no); return 2; }

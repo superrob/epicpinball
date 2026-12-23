@@ -2,7 +2,7 @@
 """
 table3d.py - a table as a 3D scene, for --3d.
 
-    python3 tools/table3d.py 1                    # work/3d/table1.e3d, in the page's own pixels
+    python3 tools/table3d.py                      # all 13: work/3d/tableN.e3d, in the page's own pixels
     python3 tools/table3d.py --scaler realesrgan 1     # work/3d/table1-hd.e3d, what --3d shows with --hd
 
 Built here, from your copy of the game, once; nothing of it is in the
@@ -1566,7 +1566,8 @@ def main():
             i = args.index(o)
             opt[o] = args[i + 1] if i + 1 < len(args) else ''
             del args[i:i + 2]
-    if not args or opt['--scaler'] not in ('nearest', 'xbr', 'realesrgan') or not opt['--out'] or any(not a.isdigit() for a in args):
+    args = args or [str(n) for n in range(1, 14)]
+    if opt['--scaler'] not in ('nearest', 'xbr', 'realesrgan') or not opt['--out'] or any(not a.isdigit() for a in args):
         sys.exit(__doc__.strip().split('\n\n')[1])
     if not os.path.exists(conformance.EXE):
         sys.exit(f'no build at {conformance.EXE}: build first (README)')
