@@ -106,7 +106,10 @@ static const char k_page_fs[] = SL(
             vec3 d = mixed(q1);
             if (v.g == 1u) { e = lum(d) - lum(c); c = d; }
             else if (v.g == 0u) e = lum(c) - lum(d);
-            else if (uFloor == 1 && q1.a > 0u) { c = texelFetch(uPal, ivec2(v.r, 0), 0).rgb; e = lum(c); }
+            else if (uFloor == 1 && q1.a > 0u) {
+                c = texelFetch(uPal, ivec2(v.r, 0), 0).rgb;
+                e = texelFetch(uLamps, px, 0).r == 2u ? 0.0 : lum(c);
+            }
         }
         c = lin(c);
         oCol = vec4(c, uFloor == 1 ? float(q0.a) / 255.0 : 1.0);
@@ -611,8 +614,15 @@ static int take_table(const Scene3d *s)
         for (int l = 0; l < S3_LAYERS; l++) hd_tex[k][l] = texture(G_RGBA8UI, W, H, G_RGBA_INT, G_UBYTE, s->tex[k][l], G_NEAREST, G_NEAREST);
     uint8_t *in = calloc((size_t)s->w * s->h, 1);      /* where lamps are: the second page's layers count only there */
     if (!in) return 0;
-    for (int i = 0; i < s->nlamps; i++)
-        for (int y = 0; y < s->lamp[i][3]; y++) memset(in + (size_t)(s->lamp[i][1] + y) * s->w + s->lamp[i][0], 1, s->lamp[i][2]);
+    for (int live = 0; in && live <= 1; live++)        /* 1: a lamp; then, over it, 2: read live and never alight */
+        for (int i = 0; i < s->nlamps; i++) {          /* (both pictures alike: what the game draws with no lamp) */
+            const size_t x = s->lamp[i][0], w = s->lamp[i][2];
+            int alike = 1;
+            for (int y = s->lamp[i][1]; alike && y < s->lamp[i][1] + s->lamp[i][3]; y++)
+                alike = !memcmp(s->page[0] + (size_t)y * s->w + x, s->page[1] + (size_t)y * s->w + x, w);
+            if (alike != live) continue;
+            for (int y = 0; y < s->lamp[i][3]; y++) memset(in + (size_t)(s->lamp[i][1] + y) * s->w + x, live ? 2 : 1, w);
+        }
     lamps_tex = texture(G_R8UI, s->w, s->h, G_RED_INT, G_UBYTE, in, G_NEAREST, G_NEAREST);
     free(in);
     seen_tex = texture(G_RG8UI, s->w, s->h, G_RG_INT, G_UBYTE, NULL, G_NEAREST, G_NEAREST);

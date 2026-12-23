@@ -412,6 +412,13 @@ const Scene3d *scene3d_now(Pose3d *p)
             o[2] = (z ? high[b[i].slot].ramp >= 0 ? scene3d_ramp_z(cur, high[b[i].slot].ramp, o[0], o[1], NULL) : *z : 0) + S3_BALL_R;
         }
         n = motion_boxes(box, 2 * MOTION_BALLS);
+        for (int i = 0; !*m->ball_fn && i < m->slots && i < S3_BALLS && n < 2 * MOTION_BALLS; i++) {
+            if (rd16(d, m->active + 2u * i) != 1) continue;     /* Enigma paints its marble into the page: */
+            const int x = (int16_t)rd16(d, m->x + 2u * i), y = (int16_t)rd16(d, m->y + 2u * i);     /* by the game's */
+            float *o = p->ball[p->nballs++];                    /* own places, and its pixels not the floor's */
+            o[0] = x + MID_X; o[1] = y + MID_Y; o[2] = high[i].z + S3_BALL_R;
+            box[n][0] = x - 2; box[n][1] = y - 2; box[n][2] = box[n][3] = 19; n++;
+        }
     }
     if (pulled >= 0 && pulled * cur->plunger[3] / 1000 > p->pull) p->pull = pulled * cur->plunger[3] / 1000;
     p->pull = p->pull < 0 ? 0 : p->pull > cur->plunger[3] ? cur->plunger[3] : p->pull;

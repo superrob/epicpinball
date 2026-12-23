@@ -7,6 +7,13 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **All 13 tables in 3D** (`tools/table3d.py $(seq 13)`): tables 3 to 13
+  joined the first two, with their ramps, wires, holes and targets from their
+  own art. On Enigma the things of each level rise as the game puts them down,
+  and its marble is a ball. What a table animates outside its lamps (the
+  apples on table 6) moves in 3D too.
+- **Pot of Gold's slingshots** built as Super Android's, from their own outline
+  with the rubber round them. Build its scene again (`tools/table3d.py 2`).
 - **Super Android in 3D, closer to its art**: borders on the climbing part of
   the left ramp, rough metal bumpers whose whole body lights on a hit, the
   outlanes' dividers, slingshots of their own outline with the rubber round
@@ -16,8 +23,7 @@ All notable changes to this project are documented here. The format follows
 - **The 3D table's camera angle**, in a window: drag with the mouse or press
   PageUp and PageDown, from 25 degrees above the playfield to straight down
   (`--camera N`, `[display] camera_angle`, a slider in the settings tool).
-- **A 3D table** (`--3d`; `3d` in `[modes]`; tables 1 and 2 so far,
-  Linux, optional): the same game, drawn as a lit 3D scene that `tools/table3d.py`
+- **A 3D table** (`--3d`; `3d` in `[modes]`; Linux, optional): the same game, drawn as a lit 3D scene that `tools/table3d.py`
   builds from your copy, in the upscaled art with `--hd`. In a cabinet it is
   what a player at the table's foot sees through the display, turned (F6)
   and stretched (F5) as the flat one, with the eyes' place set by `--eye` or

@@ -1,0 +1,420 @@
+{
+ "about": "Enigma (table 8) for --3d (tools/table3d.py, docs/3d.md). The game paints its marble, bumpers, bricks and spikes into the page as it goes, so the floor is read live; only the tubes, grilles, flippers and marble stand up. Page pixels: x right, y down; z up. The ball is 15 across.",
+ "materials": {
+  "plastic": "10-2F F0-FE",
+  "solid": "10-2F F0-FE",
+  "other": "",
+  "rail": "",
+  "dark": "",
+  "ramp_dark": "",
+  "tops": "",
+  "notch": "",
+  "line": "",
+  "outside": "",
+  "colour": "1A",
+  "floor": "B2",
+  "sling_floor": "00-FF",
+  "skirt": "1A",
+  "rails": "18",
+  "middle": "18",
+  "steel": "18",
+  "white": "02",
+  "black": "00",
+  "flipper": "99",
+  "band": "58",
+  "gate": "18"
+ },
+ "plastic": {
+  "height": 8,
+  "bevel": 2.5,
+  "apart": [
+   {
+    "area": [
+     [
+      0,
+      176
+     ],
+     [
+      30,
+      176
+     ],
+     [
+      30,
+      262
+     ],
+     [
+      0,
+      262
+     ]
+    ],
+    "height": 3,
+    "bevel": 1
+   },
+   {
+    "area": [
+     [
+      289,
+      176
+     ],
+     [
+      316,
+      176
+     ],
+     [
+      316,
+      262
+     ],
+     [
+      289,
+      262
+     ]
+    ],
+    "height": 3,
+    "bevel": 1
+   }
+  ]
+ },
+ "solid": [],
+ "keep_tops": [],
+ "inside": [],
+ "blank": [],
+ "keep_dark": [],
+ "edged": [],
+ "same": [
+  {
+   "at": [
+    [
+     110,
+     183
+    ],
+    [
+     165,
+     183
+    ],
+    [
+     165,
+     224
+    ],
+    [
+     110,
+     224
+    ]
+   ],
+   "by": [
+    -25,
+    41
+   ]
+  }
+ ],
+ "bars": [],
+ "posts": [],
+ "domes": [],
+ "targets": [],
+ "kickbacks": [],
+ "own_pixels": true,
+ "ramps": [],
+ "decks": [],
+ "plates": [],
+ "hidden": [],
+ "holes": [],
+ "walls": [],
+ "bumpers": [],
+ "pads": [],
+ "slings": [],
+ "balls": [],
+ "gates": [],
+ "wires": [],
+ "flippers": [
+  {
+   "pivot": [
+    85,
+    377
+   ],
+   "tip": [
+    129,
+    392.5
+   ],
+   "r": [
+    7.8,
+    4
+   ],
+   "height": 10,
+   "rest": 0,
+   "sweep": -38
+  },
+  {
+   "pivot": [
+    216,
+    377
+   ],
+   "tip": [
+    172,
+    392.5
+   ],
+   "r": [
+    7.8,
+    4
+   ],
+   "height": 10,
+   "rest": 0,
+   "sweep": 38
+  }
+ ],
+ "plunger": {
+  "x": 306,
+  "y": 366,
+  "z": -200,
+  "game": 22,
+  "full": 32
+ },
+ "live": [
+  [
+   0,
+   0,
+   320,
+   352
+  ],
+  [
+   0,
+   352,
+   74,
+   47
+  ],
+  [
+   227,
+   352,
+   93,
+   47
+  ]
+ ],
+ "things": [
+  {
+   "lamp": 2,
+   "height": 4,
+   "bevel": 1.5,
+   "side": "9A"
+  },
+  {
+   "lamp": 11,
+   "height": 5,
+   "bevel": 2,
+   "side": "1A"
+  },
+  {
+   "lamp": 12,
+   "height": 6,
+   "bevel": 3,
+   "side": "18"
+  },
+  {
+   "lamp": 13,
+   "height": 8,
+   "bevel": 3,
+   "side": "18"
+  },
+  {
+   "lamp": 14,
+   "height": 5,
+   "bevel": 2,
+   "side": "1A"
+  },
+  {
+   "lamp": 16,
+   "height": 8,
+   "bevel": 4,
+   "side": "18"
+  },
+  {
+   "lamp": 17,
+   "height": 4,
+   "bevel": 1.5,
+   "side": "9A"
+  },
+  {
+   "lamp": 18,
+   "height": 5,
+   "bevel": 2,
+   "side": "1A"
+  },
+  {
+   "lamp": 19,
+   "height": 5,
+   "bevel": 2,
+   "side": "1A"
+  },
+  {
+   "lamp": 20,
+   "height": 5,
+   "bevel": 2,
+   "side": "1A"
+  },
+  {
+   "lamp": 21,
+   "height": 8,
+   "bevel": 4,
+   "side": "18"
+  },
+  {
+   "lamp": 22,
+   "height": 8,
+   "bevel": 4,
+   "side": "18"
+  },
+  {
+   "lamp": 23,
+   "height": 8,
+   "bevel": 3,
+   "side": "18"
+  },
+  {
+   "lamp": 24,
+   "height": 14,
+   "bevel": 5,
+   "side": "62"
+  },
+  {
+   "lamp": 25,
+   "height": 14,
+   "bevel": 5,
+   "side": "62"
+  },
+  {
+   "lamp": 26,
+   "height": 5,
+   "bevel": 2,
+   "side": "1A"
+  },
+  {
+   "lamp": 27,
+   "height": 11,
+   "bevel": 4,
+   "side": "18"
+  },
+  {
+   "lamp": 28,
+   "height": 11,
+   "bevel": 4,
+   "side": "18"
+  },
+  {
+   "lamp": 29,
+   "height": 7,
+   "bevel": 2,
+   "side": "18"
+  },
+  {
+   "lamp": 30,
+   "height": 7,
+   "bevel": 2,
+   "side": "18"
+  },
+  {
+   "lamp": 31,
+   "height": 7,
+   "bevel": 2,
+   "side": "18"
+  },
+  {
+   "lamp": 32,
+   "height": 7,
+   "bevel": 2,
+   "side": "18"
+  },
+  {
+   "lamp": 33,
+   "height": 7,
+   "bevel": 2,
+   "side": "18"
+  },
+  {
+   "lamp": 34,
+   "height": 15,
+   "bevel": 7,
+   "side": "18"
+  },
+  {
+   "lamp": 35,
+   "height": 15,
+   "bevel": 7,
+   "side": "18"
+  },
+  {
+   "lamp": 37,
+   "height": 14,
+   "bevel": 7,
+   "side": "7A"
+  },
+  {
+   "lamp": 38,
+   "height": 14,
+   "bevel": 5,
+   "side": "62"
+  },
+  {
+   "lamp": 39,
+   "height": 15,
+   "bevel": 7,
+   "side": "18"
+  },
+  {
+   "lamp": 40,
+   "height": 8,
+   "bevel": 4,
+   "side": "18"
+  },
+  {
+   "lamp": 41,
+   "height": 4,
+   "bevel": 1.5,
+   "side": "9A"
+  },
+  {
+   "lamp": 42,
+   "height": 11,
+   "bevel": 5,
+   "side": "18"
+  },
+  {
+   "lamp": 44,
+   "height": 11,
+   "bevel": 4,
+   "side": "18"
+  },
+  {
+   "lamp": 45,
+   "height": 11,
+   "bevel": 4,
+   "side": "18"
+  },
+  {
+   "lamp": 48,
+   "height": 8,
+   "bevel": 4,
+   "side": "18"
+  },
+  {
+   "lamp": 49,
+   "height": 8,
+   "bevel": 4,
+   "side": "18"
+  },
+  {
+   "lamp": 55,
+   "height": 8,
+   "bevel": 3,
+   "side": "18"
+  },
+  {
+   "lamp": 56,
+   "height": 11,
+   "bevel": 5,
+   "side": "18"
+  },
+  {
+   "lamp": 57,
+   "height": 5,
+   "bevel": 2,
+   "side": "1A"
+  }
+ ]
+}

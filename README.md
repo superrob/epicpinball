@@ -258,8 +258,8 @@ F11 is the system's *Show Desktop*, so go fullscreen with **Option+Return**,
 and there is no PrtSc key.
 
 `--3d` ([docs](docs/3d.md)) works in a window too, and table 1 has been played
-in it; build its scene
-with `work/hd/venv/bin/python tools/table3d.py 1 2` (it needs numpy and
+in it; build the scenes
+with `work/hd/venv/bin/python tools/table3d.py $(seq 13)` (it needs numpy and
 Pillow). Its conformance checks need OpenGL without a display, which macOS has
 not, so they are skipped there.
 
@@ -313,7 +313,7 @@ actions ([docs](docs/cabinet-feedback.md#keys-and-buttons)).
 | `--dmd-display N` | with `--cabinet --dmd`: the DMD fills display N, a monitor of its own (`[cabinet] dmd_display`; default: a window) |
 | `--hd` | a table's page at four times its size, in `--cabinet` and the whole table: build the pages first, `tools/hd_tables.py` ([docs](docs/remaster.md#hd-tables)) |
 | `--fps`, `--fps-rate N` | with `--hd`: as many pictures a second as the display shows (or N), the ball in each where it is at that moment ([docs](docs/remaster.md#the-displays-frame-rate)) |
-| `--3d` | tables 1 and 2 as lit 3D scenes (Linux): build it first, `tools/table3d.py` ([docs](docs/3d.md)) |
+| `--3d` | the tables as lit 3D scenes (Linux, macOS): build them first, `tools/table3d.py` ([docs](docs/3d.md)) |
 | `--camera N` | with `--3d` in a window: the camera's angle above the playfield, 25 to 90 degrees (`[display] camera_angle`; default 44) |
 | `--room-light N` | with `--3d`: the room's light in percent, 10 to 150 (`[display] room_light`; F8) |
 | `--eye UP,BACK` | with `--3d --cabinet`: where the player's eyes are, in percent of the table's length (`[cabinet] eye_height`, `eye_distance`; default 100,60) |

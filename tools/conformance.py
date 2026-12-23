@@ -136,7 +136,7 @@ def setup_walks():
     return w
 
 
-def run(out, seconds, keys, shots, extra=(), env=None):
+def run(out, seconds, keys, shots, extra=(), env=None, cwd=None):
     save = os.path.join(out, 'save')
     os.makedirs(save, exist_ok=True)
     cmd = [EXE, '--headless', '--trace', '--seconds', str(seconds), '--save', save,
@@ -148,7 +148,7 @@ def run(out, seconds, keys, shots, extra=(), env=None):
         cmd += ['--shot-at', ','.join(f'{ms}:{os.path.join(out, n + ".bmp")}'     # in time order
                                       for n, ms in sorted(shots.items(), key=lambda kv: kv[1]))]
     try:
-        p = subprocess.run(cmd, cwd=ROOT, capture_output=True, timeout=300,
+        p = subprocess.run(cmd, cwd=cwd or ROOT, capture_output=True, timeout=300,
                            env=dict(os.environ, **env) if env else None)
         log, code = p.stderr.decode('latin-1'), p.returncode
     except subprocess.TimeoutExpired as e:
@@ -825,8 +825,8 @@ def scenario_scene(out):
     res.append(('3d: a damaged scene is refused, and the game goes on', code == 0 and 'a damaged 3D table' in log and os.path.exists(os.path.join(d, 's.bmp'))))
     d = os.path.join(out, 'none')
     os.makedirs(d, exist_ok=True)
-    keys, p, _ = table_keys(9)
-    code, log = run(d, (p + 3000) / 1000, keys, {'s': p + 2500}, ['--3d'])
+    keys, p, _ = table_keys(9)                          # run from there: no work/3d beside it to find one in
+    code, log = run(d, (p + 3000) / 1000, keys, {'s': p + 2500}, ['--3d'], cwd=d)
     w = read_bmp(os.path.join(d, 's.bmp'))[0] if os.path.exists(os.path.join(d, 's.bmp')) else 0
     res.append(('3d: a table with no scene says so, and is the game\'s own picture', code == 0 and 'no 3D scene for table 9' in log and w == 320))
     return res + scene_cabinet(out, scene, sound)

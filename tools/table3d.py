@@ -216,6 +216,14 @@ def read_page(page, spec):
     wires = wire | ((near >= 3) & ~bars & ~plates)      # and the dots between a dithered one's
     thin = grow(wire, 1.5) & MAT['line'][page]
     wires |= thin & rects(shape, spec['edged'])         # and there, the dark line along them
+    for w in spec['wires']:                             # one painted where it stands here: off the floor
+        if 'lift' in w:
+            for a, b in zip(w['points'], w['points'][1:]):
+                wires |= along(shape, a, b, w['r'] + 1.2) & spans(w['lift'])[page]
+    for w in spec['slings']:
+        if 'lift' in w:
+            for a, b in zip(w['rubber'], w['rubber'][1:]):
+                wires |= along(shape, a, b, 3) & spans(w['lift'])[page]
     under = bridged(page, wires)                        # the page with no wires over it
     bumpers = discs(shape, [b['at'] + [b['r']] for b in spec['bumpers']], 1)
     yellow = MAT['plastic'][under] & ~bars & ~bumpers & ~decks
@@ -248,8 +256,11 @@ def read_page(page, spec):
         flips |= along(shape, f['pivot'], f['tip'], max(f['r']) + 2) & ~plastic
     pads = []
     for d in spec.get('pads', []):                      # a round target: all of its colour there
-        there = pieces(rects(shape, [d['rect']]) & spans(d['colours'])[page])
-        pads.append(max(there, key=lambda q: q.sum()))
+        if 'area' in d:                                 # or an outline of its own, at a height of its own
+            pads.append(polygon(shape, d['area']))
+        else:
+            there = pieces(rects(shape, [d['rect']]) & spans(d['colours'])[page])
+            pads.append(max(there, key=lambda q: q.sum()))
         plastic &= ~pads[-1]
     posts = discs(shape, [p['at'] + [p['r']] for p in spec['posts']], 1.5)
     slings = np.zeros(shape, bool)                      # their rubbers
@@ -265,6 +276,42 @@ def read_page(page, spec):
                 posts=posts, slings=slings, decks=decks, pads=pads)
 
 
+def bared(n, tmp, spec, base, lit, rect, plastic):
+    """'under': true on a flipper: the floor it rests on is the art under it, from the game's own pictures of
+    it raised (hd_tables.flippers), not the floor's one colour. -> (the pixels, the page with them so)"""
+    cache = os.path.join(tmp, 'raised.npz')
+    if not os.path.exists(cache):
+        found = hd_tables.flippers(n, tmp, base, lit, rect)
+        np.savez(cache, **{f'{k}{i}': v for i, (x, y, _, pics) in enumerate(found) for k, v in (('at', (x, y)), ('pics', np.stack(pics)))})
+    c = np.load(cache)
+    found = [(c[f'at{i}'], c[f'pics{i}']) for i in range(len(c.files) // 2)]
+
+    def bat_mask(a, b, ra, rb):                         # the flipper's shape from above
+        out = np.zeros(base.shape, bool)
+        for t in np.linspace(0, 1, 48):
+            out |= discs(base.shape, [[*(a + (b - a) * t), ra + (rb - ra) * t]])
+        return out
+
+    where, page, gone = np.zeros(base.shape, bool), base.copy(), np.zeros(base.shape, bool)
+    for f in spec['flippers']:
+        if not f.get('under'):
+            continue
+        a, b = np.array(f['pivot'], float), np.array(f['tip'], float)
+        rest = bat_mask(a, b, f['r'][0] + 1.5, f['r'][1] + 1.5)
+        (x, y), pics = min(found, key=lambda q: np.hypot(*(q[0] + np.array(q[1].shape[:0:-1]) / 2 - (a + b) / 2)))
+        box_ = (slice(y, y + pics.shape[1]), slice(x, x + pics.shape[2]))
+        whole = base.copy()
+        whole[box_] = max(pics, key=lambda q: ((q != base[box_]) & rest[box_]).sum())     # the one furthest up
+        q = np.radians(f['sweep'])
+        tip = a + np.array([[np.cos(q), -np.sin(q)], [np.sin(q), np.cos(q)]]) @ (b - a)
+        still = bat_mask(a, tip, f['r'][0] + 1.5, f['r'][1] + 1.5)      # what it covers up there too
+        there = along(base.shape, f['pivot'], f['tip'], max(f['r']) + 2) & ~plastic
+        page[there & ~still] = whole[there & ~still]
+        gone |= there & still & rest
+        where |= there
+    return where, filled(page, gone)
+
+
 def art(page, spec, m, under, lamps):
     """The layers' pages, the painted light out: `page`, and it with no wires
     over it; lamps: the pixels that are not always the same. -> the floor, the tops, the ramps' floors"""
@@ -273,9 +320,16 @@ def art(page, spec, m, under, lamps):
     for q in m['pads']:
         raised = raised | q
     floor = np.where(raised | m['decks'], plain, under).astype(np.uint8)
+    if 'bare' in m:                                     # under the flippers: the art, where the game shows it
+        where, bare = m['bare']
+        floor[where] = bare[where]
     keep = rects(page.shape, spec['keep_dark']) | m['holes'] | m['outside']
     shadow = MAT['dark'][floor] & ~keep & grow(raised | m['outside'], 17)
     floor = np.where(shadow, plain, floor).astype(np.uint8)
+    if spec.get('floor_filled'):                        # a textured floor: what is taken out comes from round it, no patches
+        floor = filled(under, raised | m['decks'] | shadow)
+        if 'bare' in m:
+            floor[m['bare'][0]] = m['bare'][1][m['bare'][0]]
     for s in spec['slings']:
         x0, y0, x1, y1 = s['rect']
         floor[y0:y1, x0:x1] = plain
@@ -283,13 +337,38 @@ def art(page, spec, m, under, lamps):
         floor[y0:y1, x0:x1] = entry
     for q in spec.get('hidden', []):                    # and what a ramp's floor is drawn on
         floor[polygon(page.shape, q) & ~m['holes']] = plain
+    for q in spec.get('fill', []):                      # likewise, but taken from what is round it: a part stands over it
+        if isinstance(q, dict):                         # {"area", "not": entries not to take from (the part's own paint,
+            there = polygon(page.shape, q['area']) & ~m['holes']      # which goes on past the area), "of": entries, only
+            if 'of' in q:                               # the area's pixels in those (slivers of it left beside it)}
+                there &= spans(q['of'])[floor]
+            floor = np.where(there, filled(floor, there | spans(q['not'])[floor]), floor).astype(np.uint8)
+            continue
+        floor = filled(floor, polygon(page.shape, q) & ~m['holes'])
     tops = under.copy()
     tops[m['bars'] | m['flippers']] = page[m['bars'] | m['flippers']]
     tops[m['plastic'] & MAT['tops'][tops] & ~lamps & ~rects(page.shape, spec.get('keep_tops', []))] = MAT['colour']
+    for q in spec.get('wipe', []):                      # painted shadows on a wall's top, where the real ones fall
+        on = m['plastic']
+        if q.get('slings'):                             # 'slings': the slingshots' plates instead (what is drawn over one
+            on = m['slingplates'].copy()                # and stands up, a pad, keeps its drawing)
+            for p_ in m['pads']:
+                on &= ~p_
+        tops[polygon(page.shape, q['area']) & on & spans(q['entries'])[tops] & ~lamps] = int(q['to'], 16)
+    if 'rim' in spec:                                   # the dark outline round the walls, on their edge pixels only: a
+        p = np.pad(m['plastic'], 1)                     # rounded edge takes the light itself, and past it those pixels
+        inner = p[:-2, 1:-1] & p[2:, 1:-1] & p[1:-1, :-2] & p[1:-1, 2:]     # would streak into what is beside the wall
+        tops[m['plastic'] & ~inner & spans(spec['rim']['entries'])[tops] & ~lamps] = int(spec['rim']['to'], 16)
+    for w in spec['walls']:                             # a thin one's 'top' in one entry: the art has its black
+        if 'top' in w:                                  # outline and what is beside it there
+            for a, b in zip(w['points'], w['points'][1:]):
+                tops[along(page.shape, a, b, w['r'] + 0.5) & ~lamps] = int(w['top'], 16)
     tops[m['mesh']] = page[m['mesh']]                   # a channel's perforated floor: a drawing
     yy, xx = np.mgrid[:page.shape[0], :page.shape[1]] + 0.5
     for b in spec['bumpers']:                           # a bumper's skirt; its cap keeps its drawing
         d = np.hypot(xx - b['at'][0], yy - b['at'][1])
+        if b.get('flat') or b.get('dome'):              # its whole drawing is the cap's
+            continue
         if b.get('drawn'):                              # all of it does, but not the wire or the floor at its rim
             tops = filled(tops, (d <= b['r'] + 1) & ~MAT['plastic'][tops])
             continue
@@ -298,19 +377,42 @@ def art(page, spec, m, under, lamps):
     ramps = filled(under, raised | (MAT['ramp_dark'][under] & ~keep))
     if 'ramp_floor' in spec:                            # one colour, but for a deck's drawings
         ramps = np.where(grow(m['decks'], 3), filled(under, ~m['decks']), int(spec['ramp_floor'], 16)).astype(np.uint8)
-    return floor, filled(tops, ~raised), ramps
+    for d in spec.get('decks', []):                     # 'only': a deck drawn in those entries alone, past its edges too
+        if 'only' in d:
+            its = polygon(page.shape, d['area'])
+            ramps = np.where(grow(its, 3), filled(under, ~(its & spans(d['only'])[under])), ramps).astype(np.uint8)
+    for d in spec.get('decks', []):                     # a cover ('vault') keeps its drawing whole, over walls and wires
+        if 'vault' in d:
+            q = polygon(page.shape, d['area'])
+            ramps[q] = page[q]
+    tops = filled(tops, ~raised)
+    for c in spec.get('clean', []):                     # painted leftovers: in 'area', what is not of the entries 'from'
+        its = {'floor': floor, 'tops': tops, 'ramps': ramps}[c.get('layer', 'floor')]     # takes the nearest pixel that is,
+        q = polygon(page.shape, c['area']) & ~m['holes']
+        if 'by' in c:                                   # or with 'by', the one so far from it
+            ys, xs = np.nonzero(q)
+            its[ys, xs] = its[ys + c['by'][1], xs + c['by'][0]]
+        else:
+            its[q] = filled(its, ~spans(c['from'])[its])[q]
+    return floor, tops, ramps
 
 
 def shade(m, spec):
     """How much of the light from all round reaches each pixel of the floor,
     past what stands on it: 0 to 1"""
     high = np.where(m['plastic'] | m['slingplates'], spec['plastic']['height'], 0).astype(np.float32)
+    for q in spec['plastic'].get('apart', []):
+        high[m['plastic'] & polygon(high.shape, q['area'])] = q.get('height', spec['plastic']['height'])
     for k in ('bumpers', 'posts'):
         for b in spec[k]:
             high = np.maximum(high, discs(high.shape, [b['at'] + [b['r']]]) * b['height'])
     for d in spec.get('decks', []):                     # dark under it, where it is up
         up = along_path(m['decks'], centre(d['path'])[0])
         high = np.maximum(high, np.where(up > 10, up, 0))
+    for q in spec.get('heaps', []):                     # round a pile
+        high = np.maximum(high, polygon(high.shape, q['area']) * np.mean([z for _, z in q['slope']]))
+    for q in spec.get('stumps', []):
+        high = np.maximum(high, (polygon(high.shape, q['outline']) & ~discs(high.shape, [q['at'] + [q['r']]])) * np.mean(q['height']))
     H, W = high.shape
     pad = np.pad(high, 48)
     out = np.zeros((H, W), np.float32)
@@ -334,6 +436,24 @@ def copied(under, page, spec, wires):
         whole = ~wires[ys + dy, xs + dx]                # not where a wire crosses that one too
         ys, xs = ys[whole], xs[whole]
         out[ys, xs] = page[ys + dy, xs + dx]
+    for c in spec.get('mend', []):                      # 'mend': a drawing a wire crosses on a slant, carried on
+        step = np.array(c['along'], float)              # its own way: in 'at', each of the wire's pixels mirrored
+        step /= np.linalg.norm(step)                    # from what is beside it along 'along', from the nearer side;
+        its = grow(wires, c.get('grow', 0))             # 'grow': so many pixels round the wire with it, its dark edge
+        for y, x in zip(*np.nonzero(polygon(page.shape, c['at']) & its)):
+            best = None
+            for way in (step, -step):
+                for k in range(1, 12):
+                    u, v = np.rint((x, y) + way * k).astype(int)
+                    if not (0 <= v < page.shape[0] and 0 <= u < page.shape[1]):
+                        break
+                    if not its[v, u]:
+                        if best is None or k < best[0]:
+                            a, b = np.rint((x, y) + way * (2 * k - 1)).astype(int).clip(0, (page.shape[1] - 1, page.shape[0] - 1))
+                            best = (k, page[v, u] if its[b, a] else page[b, a])
+                        break
+            if best:
+                out[y, x] = best[1]
     return out
 
 
@@ -377,9 +497,31 @@ def blurred(a, sigma):
     return np.apply_along_axis(np.convolve, 1, p, k, 'valid')
 
 
-def raise_(mesh, side, mask, height, bevel, base=0.0, smooth=0.85):
+def to_outline(f, reach):
+    """How far each point of f is from where f crosses 0, up to `reach`"""
+    H, W = f.shape
+    pts = []
+    for axis in (0, 1):
+        a, b = (f[:-1], f[1:]) if axis == 0 else (f[:, :-1], f[:, 1:])
+        j, i = np.nonzero((a > 0) != (b > 0))
+        t = a[j, i] / (a[j, i] - b[j, i])
+        pts.append(np.stack([i + t * axis, j + t * (1 - axis)], 1))
+    pts = np.concatenate(pts)
+    d = np.full(f.shape, float(reach))
+    k = int(np.ceil(reach))
+    at = np.floor(pts).astype(int)
+    for dy in range(-k, k + 2):
+        for dx in range(-k, k + 2):
+            x, y = at[:, 0] + dx, at[:, 1] + dy
+            on = (x >= 0) & (x < W) & (y >= 0) & (y < H)
+            np.minimum.at(d, (y[on], x[on]), np.hypot(x - pts[:, 0], y - pts[:, 1])[on])
+    return d
+
+
+def raise_(mesh, side, mask, height, bevel, base=0.0, smooth=0.85, even=False, only=None):
     """A plate the shape of mask: a top with a rounded edge into `mesh`, its
-    sides into `side`. The outline is the mask's, its steps smoothed out."""
+    sides into `side`. The outline is the mask's, its steps smoothed out.
+    only: the cells to make of it; the shape is the whole mask's, so two that share it out meet with no seam"""
     H, W = mask.shape
     pad = np.pad(mask, 2)
     f = blurred(pad, smooth) - 0.5
@@ -392,8 +534,24 @@ def raise_(mesh, side, mask, height, bevel, base=0.0, smooth=0.85):
             if 0 < r <= bevel + 0.5:
                 d = np.where(np.roll(~pad, (dy, dx), (0, 1)), np.minimum(d, r - 0.5), d)
     d = np.where(pad, d, 0)
+    if even == 'exact':                                 # the distance to the smoothed outline itself: no teeth on a top
+        d = blurred(np.where(f > 0, 1, -1) * to_outline(f, bevel + 3), 1.0)     # inside it +, outside -
+        gy, gx = np.gradient(d)
+        size = np.maximum(np.hypot(gx, gy), 1)          # the way out, and along a thin wall's middle none
+        ox, oy = -gx / size, -gy / size
+        d = d.clip(0)
+        lean = 0.7 * (1 - d / max(bevel, 1e-6)).clip(0, 1)
+    elif even:                                          # from the smoothed outline, not pixel by pixel: no teeth along a slant
+        steep = np.gradient(f)
+        size = np.maximum(np.hypot(*steep), 0.04)
+        d = np.where(f > 0, f / size, 0)
+        oy, ox = -steep[0] / size, -steep[1] / size     # the way out, and how far a top leans to it there:
+        lean = 0.7 * (1 - d / max(bevel, 1e-6)).clip(0, 1)     # even with the distance, so the triangles' shapes do not show
     u = 1 - (d / max(bevel, 1e-6)).clip(0, 1)
-    z = blurred(base + height - bevel * (1 - np.sqrt(np.maximum(0, 1 - u * u))) * 0.9, 0.7)
+    drop = u * u if even else 1 - np.sqrt(np.maximum(0, 1 - u * u))     # even: a flatter round, never so steep that its
+    deep = bevel * (0.35 if even else 0.9)                             # own shadow takes it, tooth by tooth
+    z = base + height - deep * drop
+    z = z if even else blurred(z, 0.7)                  # even's is smooth as it is, and meets the outline's corners
     gy, gx = np.gradient(z)
     fy, fx = np.gradient(blurred(pad, 1.4))
     X, Y = np.meshgrid(np.arange(pad.shape[1]) - 1.5, np.arange(pad.shape[0]) - 1.5)
@@ -404,7 +562,7 @@ def raise_(mesh, side, mask, height, bevel, base=0.0, smooth=0.85):
         key = (i, j)
         if key not in seen:
             seen[key] = len(verts)
-            verts.append((X[j, i], Y[j, i], z[j, i])); norms.append((-gx[j, i], -gy[j, i], 1))
+            verts.append((X[j, i], Y[j, i], z[j, i])); norms.append((ox[j, i] * lean[j, i], oy[j, i] * lean[j, i], 1) if even else (-gx[j, i], -gy[j, i], 1))
         return seen[key]
 
     def cross(a, b):
@@ -414,13 +572,15 @@ def raise_(mesh, side, mask, height, bevel, base=0.0, smooth=0.85):
             t = f[a[1], a[0]] / (f[a[1], a[0]] - f[b[1], b[0]])
             mix = lambda q: q[a[1], a[0]] * (1 - t) + q[b[1], b[0]] * t
             seen[key] = len(verts)
-            verts.append((mix(X), mix(Y), base + height - bevel * 0.9 if bevel else base + height))
-            norms.append((-mix(gx) - 6 * mix(fx), -mix(gy) - 6 * mix(fy), 1))
-            sides[key] = (-mix(fx), -mix(fy), 0)
+            verts.append((mix(X), mix(Y), base + height - deep))
+            norms.append((mix(ox) * 0.7, mix(oy) * 0.7, 1) if even else (-mix(gx) - 6 * mix(fx), -mix(gy) - 6 * mix(fy), 1))
+            sides[key] = (mix(ox), mix(oy), 0) if even == 'exact' else (-mix(fx), -mix(fy), 0)
         return seen[key]
     sides = {}
     inside = f > 0
     for j, i in zip(*np.nonzero(inside[:-1, :-1] | inside[1:, :-1] | inside[:-1, 1:] | inside[1:, 1:])):
+        if only is not None and not only[min(max(j - 2, 0), H - 1), min(max(i - 2, 0), W - 1)]:
+            continue
         q = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)]
         poly, cut = [], []
         for a, b in zip(q, q[1:] + q[:1]):
@@ -473,8 +633,9 @@ def tube(mesh, points, r, n=8):
     mesh.add(v, nn, f)
 
 
-def lathe(mesh, at, profile, n=40):
-    """profile: (radius, z) from the middle of the top outward and down"""
+def lathe(mesh, at, profile, n=40, squash=1.0):
+    """profile: (radius, z) from the middle of the top outward and down; squash: the page's drawing on it
+    is that much as tall as it is wide"""
     p = np.array(profile, float)
     w = np.linspace(0, 2 * np.pi, n, endpoint=False)
     d = np.gradient(p, axis=0)
@@ -487,7 +648,8 @@ def lathe(mesh, at, profile, n=40):
         for k in range(n):
             q, s = i * n + k, i * n + (k + 1) % n
             f += [(q, s, s + n), (q, s + n, q + n)]
-    mesh.add(v, nn, f)
+    uv = None if squash == 1 else [(x, at[1] + (y - at[1]) * squash) for x, y, _ in v]
+    mesh.add(v, nn, f, uv)
 
 
 def lumps(p, cell):
@@ -595,8 +757,8 @@ def band_way(plate, spec, thick, kick):
     return q + n * (off + kick * np.sin(np.pi * k) * near)[:, None]
 
 
-def prism(mesh, outline, height, bevel):
-    """A plate with a convex outline, its upper edge rounded"""
+def prism(mesh, outline, height, bevel, top_mesh=None):
+    """A plate with a convex outline, its upper edge rounded; top_mesh: its flat top's, else the same"""
     p = rounded(outline, True, 3)
     mid = p.mean(0)
     d = np.roll(p, -1, 0) - np.roll(p, 1, 0)
@@ -612,7 +774,7 @@ def prism(mesh, outline, height, bevel):
          for t in ((a, b, b + n), (a, b + n, a + n))]
     mesh.add(v, nn, f)
     top = np.column_stack([np.vstack([p - out * bevel, mid]), np.full(n + 1, height)])
-    mesh.add(top, np.tile([0.0, 0.0, 1.0], (n + 1, 1)), [(k, (k + 1) % n, n) for k in range(n)])
+    (top_mesh or mesh).add(top, np.tile([0.0, 0.0, 1.0], (n + 1, 1)), [(k, (k + 1) % n, n) for k in range(n)])
 
 
 def centre(path, step=1.5):
@@ -648,14 +810,131 @@ def along_path(where, p):
     return out
 
 
-def deck(tops, side, mask, p, thick=1.5):
-    """A raised floor the shape of mask, as high as the path along it (ramp)"""
+def vault(mesh, top_mesh, outline, axis, edge, rise):
+    """A cover over a way, round across: the convex `outline`, `edge` thick at its two sides along `axis`
+    (two page points) and `rise` more along its middle. Its top into `top_mesh`, its sides and ends into `mesh`"""
+    a, b = np.array(axis, float)
+    u = (b - a) / np.linalg.norm(b - a)
+    w = np.array([-u[1], u[0]])
+    p = rounded(outline, True, 2)
+    q = np.stack([(p - a) @ u, (p - a) @ w], 1)        # along it and across
+    lo, hi = q[:, 1].min(), q[:, 1].max()
+    mid, half = (lo + hi) / 2, (hi - lo) / 2
+    cuts = np.unique(np.concatenate([mid - half * np.cos(np.linspace(0, np.pi, 25)), q[:, 1]])).clip(lo + 1e-4, hi - 1e-4)
+    ends = []                                           # where each cut across enters and leaves the outline
+    for c in cuts:
+        at = [m[0] + (n[0] - m[0]) * (c - m[1]) / (n[1] - m[1]) for m, n in zip(q, np.roll(q, -1, 0))
+              if (m[1] - c) * (n[1] - c) <= 0 and m[1] != n[1]]
+        ends.append((min(at), max(at)))
+    lean = (cuts - mid) / (half * 1.04)
+    z = edge + rise * np.sqrt(1 - lean ** 2)
+    slope = -rise * lean / (half * 1.04) / np.sqrt(1 - lean ** 2)
+    page = lambda s, c: a + u * s + w * c
+    top_mesh.add([(*page(s, c), zc) for c, zc, e in zip(cuts, z, ends) for s in e],
+                 [(*(-k * w), 1) for k in slope for _ in (0, 1)],
+                 [t for i in range(len(cuts) - 1) for t in ((2 * i, 2 * i + 1, 2 * i + 3), (2 * i, 2 * i + 3, 2 * i + 2))])
+    def wall(m, n, zm, zn, out):
+        mesh.add([(*m, 0), (*n, 0), (*n, zn), (*m, zm)], [(*out, 0)] * 4, [(0, 1, 2), (0, 2, 3)])
+    for i in range(len(cuts) - 1):
+        for k, way in ((0, -1), (1, 1)):
+            s, t, dc = ends[i][k], ends[i + 1][k], cuts[i + 1] - cuts[i]
+            out = way * (u * dc - w * (t - s))
+            wall(page(s, cuts[i]), page(t, cuts[i + 1]), z[i], z[i + 1], out / max(np.linalg.norm(out), 1e-9))
+    for i, way in ((0, -1), (-1, 1)):
+        wall(page(ends[i][0], cuts[i]), page(ends[i][1], cuts[i]), z[i], z[i], way * w)
+
+
+def deck(tops, side, mask, p, thick=1.5, outline=None, arch=None):
+    """A raised floor the shape of mask, as high as the path along it (ramp); or a bar of the convex
+    `outline`, its edges smooth ones"""
     t, s = Mesh(RAMPS), Mesh(NONE)
-    raise_(t, s, mask, thick, 0.6)
+    if arch:
+        vault(s, t, outline, arch['axis'], thick, arch['rise'])
+    elif outline:
+        prism(s, outline, thick, 0.8, t)
+    else:
+        raise_(t, s, mask, thick, 0.6)
     for to, m in ((tops, t), (side, s)):
         for v, n, f, uv, at in zip(m.v, m.n, m.f, m.t, np.cumsum([0] + [len(q) for q in m.v])):
             near = ((v[:, None, :2] - p[None, :, :2]) ** 2).sum(-1).argmin(1)
             to.add(np.c_[v[:, :2], v[:, 2] + p[near, 2]], n, f - at, uv)
+
+
+def heap(tops, side, mask, lum, q):
+    """'heaps': a solid pile the shape of mask, from the floor up to 'slope' (two [y, z]: its height goes from
+    one to the other down the page), its drawn stones standing 'relief' higher where the page (lum) is lighter"""
+    (y0, z0), (y1, z1) = q['slope']
+    g = blurred(lum, .8)
+    lo, hi = np.percentile(g[mask], (5, 95))
+    bumps = q['relief'] * ((g - lo) / max(hi - lo, 1e-6)).clip(0, 1) * mask
+    if q.get('even'):                                   # none at the very edge, where they come and go with its steps
+        bumps *= (blurred(mask.astype(float), 1.5) * 2 - 1).clip(0, 1)
+
+    def high(x, y):
+        u, w = (x - .5).clip(0, lum.shape[1] - 1.001), (y - .5).clip(0, lum.shape[0] - 1.001)
+        i, j = u.astype(int), w.astype(int)
+        a, b = u - i, w - j
+        up = (bumps[j, i] * (1 - a) + bumps[j, i + 1] * a) * (1 - b) + (bumps[j + 1, i] * (1 - a) + bumps[j + 1, i + 1] * a) * b
+        return z0 + (z1 - z0) * ((y - y0) / (y1 - y0)).clip(0, 1) + up
+
+    t, s = Mesh(RAMPS), Mesh(NONE)
+    raise_(t, s, mask, 1.0, .6, smooth=1.0, even=q.get('even', False))   # 1 high, then stretched to the pile's height
+    for to, m in ((tops, t), (side, s)):
+        for v, n, f, uv, at in zip(m.v, m.n, m.f, m.t, np.cumsum([0] + [len(c) for c in m.v])):
+            x, y, part = v[:, 0].astype(float), v[:, 1].astype(float), v[:, 2].astype(float)
+            h = high(x, y)
+            if to is tops:
+                gx, gy = high(x + .5, y) - high(x - .5, y), high(x, y + .5) - high(x, y - .5)
+                lean = h / np.maximum(n[:, 2], .2)
+                if q.get('even'):                               # its edge as round as it is: stretched, a step here
+                    lean = 1 / np.maximum(n[:, 2], .2)          # and one there would be lit as teeth
+                n = np.stack([n[:, 0] * lean - gx * part, n[:, 1] * lean - gy * part, np.ones(len(x))], 1)
+            to.add(np.c_[x, y, part * h], n, f - at, uv)
+
+
+def stump(top, side, lum, q):
+    """'stumps': a hollow stump round a hole at 'at' of radius 'r': a whole rim 'lip' wide, 'height' [at its
+    back, at its front] high, and its outer face falling from the rim to the floor along 'outline' (a shape that
+    'at' sees every point of). The inside into `side`, the rest into `top` with the drawing from above, standing
+    'relief' higher where the page (lum) is lighter"""
+    at, r = np.array(q['at'], float), q['r']
+    p = rounded(q['outline'], True, 3)
+    e = np.roll(p, -1, 0) - p
+    n = 128
+    w = np.linspace(0, 2 * np.pi, n, endpoint=False)
+    d = np.stack([np.cos(w), np.sin(w)], 1)
+    rel = p - at
+    far = np.zeros(n)                                   # how far the outline is, each way
+    for i, (x, y) in enumerate(d):
+        den = x * e[:, 1] - y * e[:, 0]
+        ok = np.abs(den) > 1e-9
+        s = (rel[ok, 0] * e[ok, 1] - rel[ok, 1] * e[ok, 0]) / den[ok]
+        u = (rel[ok, 0] * y - rel[ok, 1] * x) / den[ok]
+        far[i] = s[(u >= -1e-6) & (u <= 1 + 1e-6) & (s > 0)].max()
+    back, front = q['height']
+    high = back + (front - back) * (d[:, 1] + 1) / 2
+    lip = np.minimum(q['lip'], far - r).clip(0.8)
+    far = np.maximum(far, r + lip)
+    rows = [(np.full(n, r), np.zeros(n)), (np.full(n, r), high - .8), (r + .3 * lip, high - .15), (r + .6 * lip, high)]
+    T = np.linspace(0, 1, 12)
+    rows += [(r + lip + (far - r - lip) * t, (high - .7) * (1 - t ** 2.2)) for t in T]
+    v = np.stack([np.column_stack([at + d * a[:, None], z]) for a, z in rows])
+    g = blurred(lum, .8)
+    lo, hi = np.percentile(g[polygon(lum.shape, q['outline'])], (5, 95))
+    x, y = v[4:, :, 0].clip(0, lum.shape[1] - 1).astype(int), v[4:, :, 1].clip(0, lum.shape[0] - 1).astype(int)
+    v[4:, :, 2] += q.get('relief', 0) * ((g[y, x] - lo) / max(hi - lo, 1e-6)).clip(0, 1) * np.sin(np.pi * T)[:, None]
+    # the normals: across the two ways along it, turned as the profile's
+    dr = np.gradient(np.stack([a for a, _ in rows]), axis=0)
+    dz = np.gradient(np.stack([z for _, z in rows]), axis=0)
+    ref = np.stack([-dz * d[:, 0], -dz * d[:, 1], dr], 2)
+    nn = np.cross(np.roll(v, -1, 1) - np.roll(v, 1, 1), np.gradient(v, axis=0))
+    nn *= np.where((nn * ref).sum(2, keepdims=True) < 0, -1, 1)
+    size = np.linalg.norm(nn, axis=2, keepdims=True)
+    nn = np.where(size > 1e-6, nn / np.maximum(size, 1e-6), ref / np.maximum(np.linalg.norm(ref, axis=2, keepdims=True), 1e-6))
+    for mesh, first, last in ((side, 0, 1), (top, 1, len(rows) - 1)):
+        f = [t for i in range(last - first) for j in range(n)
+             for a, b in (((i * n + j), (i * n + (j + 1) % n)),) for t in ((a, b, b + n), (a, b + n, a + n))]
+        mesh.add(v[first:last + 1].reshape(-1, 3), nn[first:last + 1].reshape(-1, 3), f)
 
 
 def ramp(r, tops, rail, middle, wall):
@@ -681,10 +960,12 @@ def ramp(r, tops, rail, middle, wall):
             rise = np.clip((s[on] - a) / 0.03, 0, 1)    # out of nothing at the mouth
             for k in (-1, 1):
                 top = q[:, 2] + 2.9 + 4.1 * rise
+                # 'flush': no face below the floor's edge at the mouth, where two would stick out as spikes
+                foot = q[:, 2] + 0.4 + (2.5 * (1 - rise) if r.get('flush') else 0)
                 for off in (0.0, 1.2):                  # its two faces: the inner and the outer
                     at = q[:, :2] + m * (q[:, 3:] - 0.6 + off) * k
                     out = m * k * (1 if off else -1)
-                    wv = np.stack([np.column_stack([at, q[:, 2] + 0.4]), np.column_stack([at, top])], 1).reshape(-1, 3)
+                    wv = np.stack([np.column_stack([at, foot]), np.column_stack([at, top])], 1).reshape(-1, 3)
                     wn = np.repeat(np.column_stack([out, np.zeros(len(out))]), 2, 0)
                     wall.add(wv, wn, [t_ for i in range(len(q) - 1) for t_ in ((2 * i, 2 * i + 1, 2 * i + 3), (2 * i, 2 * i + 3, 2 * i + 2))])
                 tube(rail, np.column_stack([q[:, :2] + m * q[:, 3:] * k, top]), 1.1)
@@ -757,6 +1038,41 @@ def bat(top, side, a, b, ra, rb, z0, z1, bevel, n=20):
     top.add(v, nn, f)
 
 
+def facets(mesh, b, squash):
+    """A bumper's 'profile' as cut rock: every other ring turned half a step, so that the faces between are
+    triangles; each face from 'from' out is flat in the light"""
+    F, r = b['facets'], b['r']
+    n = F['n']
+    p = np.array([q[:2] for q in b['profile']], float)
+    take = np.array([q[2] / q[0] if len(q) > 2 else 1.0 for q in b['profile']])
+    w = np.arange(n) * 2 * np.pi / n + (np.arange(len(p)) % 2)[:, None] * np.pi / n
+    rock = (p[:, 0] >= F['from'])[:, None] & (p[:, 1] > .5)[:, None]
+    jit = lumps(np.stack([np.cos(w) * 17.3, np.sin(w) * 17.3, np.repeat(p[:, :1] * 23.0, n, 1)], 2).reshape(-1, 3), 1.7).reshape(len(p), n)
+    R = r * p[:, :1] + F.get('rough', 0) * jit * rock
+    v = np.stack([b['at'][0] + R * np.cos(w), b['at'][1] + R * np.sin(w) * squash, np.repeat(p[:, 1:2], n, 1)], 2)
+    d = np.gradient(p * [r, 1], axis=0)
+    d /= np.maximum(np.linalg.norm(d, axis=1, keepdims=True), 1e-9)
+    nn = np.stack([-d[:, 1:] * np.cos(w), -d[:, 1:] * np.sin(w) / squash, np.repeat(d[:, :1], n, 1)], 2)
+    for i in range(len(p) - 1):
+        for k in range(n):
+            # the corners of the two triangles between these rings at this step
+            s = (i % 2)                                 # which way round the turned ring leads
+            tri = (((i, k), (i + 1, k), (i, (k + 1) % n)), ((i, (k + 1) % n), (i + 1, k), (i + 1, (k + 1) % n))) if not s else \
+                  (((i, k), (i + 1, (k + 1) % n), (i, (k + 1) % n)), ((i, k), (i + 1, k), (i + 1, (k + 1) % n)))
+            for t in tri:
+                at = np.array([v[c] for c in t])
+                smooth_ = [nn[c] for c in t]
+                if p[i, 0] >= F['from']:
+                    face = np.cross(at[1] - at[0], at[2] - at[0])
+                    if np.linalg.norm(face) < 1e-6:
+                        continue
+                    face /= np.linalg.norm(face)
+                    face *= np.sign(face @ np.sum(smooth_, 0)) or 1
+                    smooth_ = [face] * 3
+                uv = [np.array(b['at']) + (v[c][:2] - b['at']) * take[c[0]] for c in t]
+                mesh.add(at, smooth_, [(0, 1, 2)], uv)
+
+
 def slab(mesh, a, b, t, z1):
     """A drop target: from a to b, t thick, up to z1"""
     a, b = np.array(a, float), np.array(b, float)
@@ -771,6 +1087,29 @@ def slab(mesh, a, b, t, z1):
     mesh.add([[*u, z1] for u in q], [[0, 0, 1]] * 4, [(0, 1, 2), (0, 2, 3)])
 
 
+def flap(face, side, outline, foot, height, thick):
+    """A drop target as its own drawing: a thin leaning plate of the convex `outline` (page points). It stands on
+    `foot`, the drawing's lower edge, and is `height` high at its top, so from straight above it is the drawing:
+    its face into `face` (textured), its back and rim into `side`"""
+    p = np.array(outline, float)
+    a, b = np.array(foot, float)
+    up = np.array([b[1] - a[1], a[0] - b[0]]) / np.linalg.norm(b - a)
+    up = -up if up[1] > 0 else up                       # up the page
+    s = ((p - a) @ up).clip(0)
+    front = np.c_[p, height * s / s.max()]
+    back = front - [0, thick, 0]
+    lean = np.append(-up * height / s.max(), 1)
+    n, fan = len(p), [(0, k, k + 1) for k in range(1, len(p) - 1)]
+    face.add(front, [lean] * n, fan)
+    side.add(back, [-lean] * n, fan)
+    for i in range(n):
+        j = (i + 1) % n
+        q = [front[i], front[j], back[j], back[i]]
+        out = np.cross(q[1] - q[0], q[3] - q[0])
+        out = out if out @ (q[0] + q[1] - 2 * front.mean(0)) > 0 else -out
+        side.add(q, [out] * 4, [(0, 1, 2), (0, 2, 3)])
+
+
 def meshes(page, spec, m):
     BRASS, STEEL, WHITE, BLACK, PLASTIC = (MAT[k] for k in ('rails', 'steel', 'white', 'black', 'colour'))
     P, h = spec['plastic'], page.shape[0]
@@ -778,8 +1117,24 @@ def meshes(page, spec, m):
     rail, well = Mesh(NONE, BRASS, rough=.24, metal=1), Mesh(NONE, BLACK, rough=.9)
     bumper, ramp_, post = Mesh(TOPS, rough=.35, metal=.5), Mesh(RAMPS, rough=.3, coat=.4), Mesh(NONE, STEEL, rough=.3, metal=.8)
     M = dict(plastic=plastic, side=side, rail=rail, well=well, bumper=bumper, ramp=ramp_, post=post)
-    raise_(plastic, side, m['plastic'], P['height'], P['bevel'], smooth=1.2)
-    for x, y, r in spec['holes']:                       # down into the dark
+    later = np.zeros(page.shape, bool)                  # where a part comes later: made apart, out of the same
+    for c, there, _ in m.get('comes', []):              # outline and height, so that no seam shows
+        later |= grow(there, 5)
+    apart = np.zeros(page.shape, bool)                  # 'apart': the walls in an area with a height (lower, so that what
+    for q in P.get('apart', []):                        # is drawn behind shows from the player's side), bevel or
+        apart |= polygon(page.shape, q['area'])         # smoothing of their own (a thin wall is lost to a wide one)
+        its = M.setdefault('side' + q['side'], Mesh(NONE, int(q['side'], 16), rough=.38, coat=.3)) if 'side' in q else side   # 'side': their sides' own entry
+        raise_(plastic, its, m['plastic'], q.get('height', P['height']), q.get('bevel', P['bevel']),
+               smooth=q.get('smooth', P.get('smooth', 1.2)), even=P.get('even', False), only=polygon(page.shape, q['area']))
+    raise_(plastic, side, m['plastic'], P['height'], P['bevel'], smooth=P.get('smooth', 1.2), even=P.get('even', False),
+           only=~(later | apart) if m.get('comes') or 'apart' in P else None)
+    for c, there, before in m.get('comes', []):         # what stands there until the part comes, and once it has
+        for when, q in ((1, before), (0, m['plastic'])):
+            top = M[f'until{c["lamp"]}{when}'] = Mesh(RAMPS, rough=.32, coat=.5, lamp=c['lamp'], when=when)
+            edge = M[f'untilside{c["lamp"]}{when}'] = Mesh(NONE, PLASTIC, rough=.38, coat=.3, lamp=c['lamp'], when=when)
+            raise_(top, edge, q, P['height'], P['bevel'], smooth=P.get('smooth', 1.2), even=P.get('even', False),
+                   only=grow(there, 5))
+    for x, y, r in spec['holes']:                      # down into the dark
         w = np.linspace(0, 2 * np.pi, 33)
         ring = np.stack([x + (r + 1) * np.cos(w), y + (r + 1) * np.sin(w)], 1)
         v = np.concatenate([np.c_[ring, np.zeros(33)], np.c_[ring, np.full(33, -22.0)], [[x, y, -22.0]]])
@@ -788,21 +1143,26 @@ def meshes(page, spec, m):
     for i, s in enumerate(spec['slings']):              # at rest a straight rubber; as it kicks, pushed out
         if 'plate' in s:                                # a block of its own shape, two screws, the rubber round it
             side = 1 if s['out'] > 0 else -1
-            plate = M[f'sling{i}'] = Mesh(NONE, PLASTIC, rough=.32, coat=.5)
-            prism(plate, s['plate'], P['height'], P['bevel'])
+            plate = M[f'sling{i}'] = Mesh(NONE, int(s['side'], 16) if 'side' in s else PLASTIC, rough=.32, coat=.5)     # 'side': its own entry
+            prism(plate, s['plate'], P['height'], s.get('bevel', P['bevel']), M['plastic'] if s.get('textured') else None)   # 'bevel': its own, narrower
             screws = M[f'screw{i}'] = Mesh(NONE, STEEL, rough=.3, metal=.9)
             for at in s['screws']:
                 lathe(screws, at, [(0, P['height'] + 1.3), (1.4, P['height'] + 1), (2.4, P['height'] + .4), (2.7, P['height'])], 20)
             for when in (0, 1):
                 r = M[f'rubber{i}{when}'] = Mesh(NONE, WHITE, rough=.6, lamp=s['lamp'], when=when)
-                way = band_way(s['plate'], s['band'], 2.4, 0 if when else abs(s['out']))
+                way = band_way(s['plate'], s['band'], 2.4,          # 'kick': 1, pushed out in the first picture
+                               abs(s['out']) if when == s.get('kick', 0) else 0)
                 rubber_band(r, way, side, s['height'] - 3.5, s['height'] + 3, 2.4)
             continue
-        a, b = np.array(s['rubber'], float)
+        q = np.array(s['rubber'], float)                # its two ends, and any bends between
+        a, b = q[0], q[-1]
         out = np.array([b[1] - a[1], a[0] - b[0]]) / np.linalg.norm(b - a) * s['out']
+        far = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(q, axis=0), axis=1))])
+        k = np.union1d(np.linspace(0, 1, 13), far / far[-1])
+        way = np.stack([np.interp(k * far[-1], far, q[:, j]) for j in (0, 1)], 1)
         for when in (0, 1):
             r = M[f'rubber{i}{when}'] = Mesh(NONE, WHITE, rough=.6, lamp=s['lamp'], when=when)
-            tube(r, [np.append(a + (b - a) * k + (0 if when else out * np.sin(np.pi * k)), s['height']) for k in np.linspace(0, 1, 13)], 2.0, 14)
+            tube(r, [np.append(at + (0 if when else out * np.sin(np.pi * t)), s['height']) for at, t in zip(way, k)], 2.0, 14)
             for p in (a, b):
                 lathe(r, p, [(0, s['height'] + 2), (2.4, s['height'] + 2), (2.6, 0)], 16)
     for b in spec['bars']:
@@ -811,8 +1171,41 @@ def meshes(page, spec, m):
         r, z = b['r'], b['height']
         body = [(r * .56, z - 3), (r * .8, z - 5), (r * .95, z - 8), (r, z - 10.5), (r * .97, z - 12), (r * .7, z - 12.5), (r * .66, 3),
                 (r * .95, 1.5), (r, 0)]
+        if 'profile' in b:                              # its own shape, [[radius / r, z]] from the middle out and down:
+            squash = b.get('ry', r) / r                 # as oval as it is drawn, the drawing on it from above; a third
+            own = Mesh(TOPS)                            # number: that ring takes its art from so far out (a side would
+            lathe(own, b['at'], [(r * q[0], q[1]) for q in b['profile']], 56)        # pull the rim's into teeth).
+            v, nn = own.v[0].copy(), own.n[0].copy()    # (give 'flat' with it, so that its drawing is left whole)
+            v[:, 1] = b['at'][1] + (v[:, 1] - b['at'][1]) * squash
+            nn[:, 1] /= squash
+            take = np.repeat([q[2] / q[0] if len(q) > 2 else 1.0 for q in b['profile']], 56)
+            uv = b['at'] + (v[:, :2] - b['at']) * take[:, None]
+            if 'facets' in b:                           # cut rock: from radius 'from' (of r) out, flat faces, 'n' round,
+                facets(M.setdefault('rock', Mesh(TOPS, rough=.5, coat=.25)), b, squash)    # their corners knocked 'rough'
+                continue
+            M.setdefault('shaped', Mesh(TOPS, rough=.45, coat=.35)).add(v, nn, own.f[0], uv)
+            continue
         if b.get('drawn'):                              # the page's drawing over all of it
             lathe(bumper, b['at'], [(0, z), (r * .45, z), (r * .52, z - .8)] + body)
+            continue
+        if b.get('dome'):                               # a low dome with its whole drawing, so much higher in the middle
+            turn = np.linspace(0, 1.25, 9)
+            cap = M.setdefault('domecaps', Mesh(TOPS, rough=.34, coat=.5))
+            edge = z - b['dome']
+            lathe(cap, b['at'], [(r * np.sin(q) / np.sin(turn[-1]), z - b['dome'] * (1 - np.cos(q)) / (1 - np.cos(turn[-1]))) for q in turn])
+            body_ = M.setdefault('bodies', Mesh(NONE, MAT['skirt'], rough=.35, metal=.4, coat=.4))
+            lathe(body_, b['at'], [(r, edge), (r * .96, edge - 2), (r * .66, edge - 3.5), (r * .62, 3), (r * .88, 1.8), (r * .92, 0)])
+            continue
+        if b.get('flat'):                               # a wide flat cap with its drawing, the body one colour
+            cap = bumper
+            body_ = M.setdefault('bodies', Mesh(NONE, MAT['skirt'], rough=.35, metal=.4, coat=.4))
+            for c, _, _ in m.get('comes', []):          # one not there yet has its own, shown once its lamp is drawn
+                if c['bumper'] == i:
+                    cap = M[f'comecap{i}'] = Mesh(TOPS, rough=.35, metal=.5, lamp=c['lamp'], when=0)
+                    body_ = M[f'comebody{i}'] = Mesh(NONE, MAT['skirt'], rough=.35, metal=.4, coat=.4, lamp=c['lamp'], when=0)
+            lathe(cap, b['at'], [(0, z), (r * .93, z), (r, z - 1.5)], squash=b.get('ry', r) / r)
+            lathe(body_, b['at'], [(r, z - 1.5), (r, 0)] if b.get('drum') else      # 'drum': straight down
+                  [(r, z - 1.5), (r * .97, z - 5), (r * .62, z - 7.5), (r * .58, 3), (r * .86, 1.8), (r * .9, 0)])
             continue
         # the drawing on the flat of the cap only: down a side it is pulled into teeth. Its metal is beaten,
         # as the art has it
@@ -826,11 +1219,17 @@ def meshes(page, spec, m):
             rough_lathe([(bumper if when == 0 else Mesh(TOPS), 0), (cap, 1)], b['at'], profile, b.get('rough', 0.55), 3.6)
     for b in spec['posts']:
         lathe(post, b['at'], [(0, b['height']), (b['r'] * .8, b['height']), (b['r'], b['height'] - 1), (b['r'], 0)], 20)
+        if 'knob' in b:                                 # a ball of that radius on its top, as a wire's end has
+            lathe(post, b['at'], [(b['knob'] * np.sin(q), b['height'] + b['knob'] * np.cos(q)) for q in np.linspace(0, np.pi, 13)], 20)
     for d in spec['domes']:
-        lathe(plastic, d['at'], [(d['r'] * np.sin(q), d['z'] - 1 + d['r'] * np.cos(q)) for q in np.linspace(0, np.pi / 2, 9)], 24)
+        lathe(plastic, d['at'], [(d['r'] * np.sin(q), d['z'] - 1 + d.get('rise', d['r']) * np.cos(q)) for q in np.linspace(0, np.pi / 2, 9)], 24)
     for i, t in enumerate(spec['targets']):             # up in the first picture, gone in the second
-        k = M[f'target{i}'] = Mesh(NONE, WHITE, rough=.35, coat=.4, lamp=t['lamp'], when=1)
-        if 'line' in t:
+        k = M[f'target{i}'] = Mesh(NONE, int(t['colour'], 16) if 'colour' in t else WHITE, rough=.35, coat=.4,
+                                   lamp=t['lamp'], when=t.get('when', 1))      # 'when': 0, up in the second
+        if 'outline' in t:                              # its drawing, on a thin leaning plate
+            face = M[f'targetface{i}'] = Mesh(RAMPS, rough=.4, coat=.3, lamp=t['lamp'], when=t.get('when', 1))
+            flap(face, k, t['outline'], t['foot'], t['height'], t['thick'])
+        elif 'line' in t:
             slab(k, *t['line'], t['thick'], t['height'])
         else:
             box(k, *t['at'], 0, t['height'])
@@ -850,20 +1249,74 @@ def meshes(page, spec, m):
     for i, k in enumerate(spec['kickbacks']):           # a rod that is out, or in
         for when in (0, 1):
             r = M[f'kick{i}{when}'] = Mesh(NONE, STEEL, rough=.25, metal=.9, lamp=k['lamp'], when=when)
-            tube(r, [(k['x'], y, 6) for y in np.linspace(k['y'][when], h - 6, 4)], 2.2, 12)
+            tube(r, [(k['x'], y, k.get('z', 6)) for y in np.linspace(k['y'][when], h - 6, 4)], 2.2, 12)
+            if 'tip' in k:                              # its painted end
+                t = M[f'kicktip{i}{when}'] = Mesh(NONE, int(k['tip'], 16), rough=.35, coat=.4, lamp=k['lamp'], when=when)
+                tube(t, [(k['x'], k['y'][when] + u, k.get('z', 6)) for u in (-.6, .6, 2.2)], 2.45, 12)
     middle = M['middle'] = Mesh(NONE, MAT['middle'], rough=.35, metal=.4, coat=.3)
     wall = M['walls'] = Mesh(NONE, STEEL, rough=.35, metal=.5, coat=.3)
     paths = [ramp(r, ramp_, rail, middle, wall) for r in spec['ramps']]
+    white = M['white'] = Mesh(NONE, WHITE, rough=.6)
     for w in spec['wires']:                             # straight from point to point, or bent (centre)
-        tube(wall if w.get('steel') else middle if w.get('middle') else rail, w['points'] if 'points' in w else centre(w['path'])[0][:, :3], w['r'])
-    lip = M['lip'] = Mesh(NONE, MAT['colour'], rough=.35, coat=.4)
+        at = w.get('points') if 'points' in w else centre(w['path'])[0][:, :3]
+        if 'z' in w:                                    # one height all along: points of x, y
+            at = [(x, y, w['z']) for x, y in w['points']]
+        mesh = white if w.get('white') else wall if w.get('steel') else middle if w.get('middle') else rail
+        if 'paint' in w:                                # enamelled wire, its colour an entry of its own
+            mesh = M.setdefault('paint' + w['paint'], Mesh(NONE, int(w['paint'], 16), rough=.22, metal=.35, coat=.6))
+        tube(mesh, at, w['r'])
+    lip =M['lip'] = Mesh(NONE, MAT['colour'], rough=.35, coat=.4)
     for d in spec.get('decks', []):
-        deck(ramp_, lip, m['decks'] & polygon(page.shape, d['area']), centre(d['path'])[0])
+        sides = M.setdefault('lip' + d['side'], Mesh(NONE, int(d['side'], 16), rough=.3, metal=.8)) if 'side' in d else lip   # a metal bar's own
+        deck(ramp_, sides, m['decks'] & polygon(page.shape, d['area']), centre(d['path'])[0], d.get('thick', 1.5), d['area'] if d.get('prism') or 'vault' in d else None, d.get('vault'))
     for i, (d, q) in enumerate(zip(spec.get('pads', []), m['pads'])):
         edge = M[f'pad{i}'] = Mesh(NONE, int(d['side'], 16), rough=.4, coat=.4)
-        raise_(plastic, edge, q, d['height'], 4)
+        if 'along' in d:                                # solid from the floor, its top as high as the line [x, y, z]
+            t, s = Mesh(TOPS), Mesh(NONE)               # through it is nearest (a hand laid over a thing), rounded
+            bevel = d.get('bevel', 3)
+            raise_(t, s, q, bevel, bevel)
+            line = np.array(d['along'], float)
+            a, step = line[:-1], np.diff(line, axis=0)
+            top = M.setdefault('along', Mesh(TOPS, rough=.5, coat=.2))
+            for to, made in ((top, t), (edge, s)):
+                for v, n, f, uv, at in zip(made.v, made.n, made.f, made.t, np.cumsum([0] + [len(c) for c in made.v])):
+                    off = v[:, None, :2] - a[None, :, :2]
+                    k = ((off * step[None, :, :2]).sum(2) / (step[:, :2] ** 2).sum(1)).clip(0, 1)
+                    j = np.linalg.norm(off - k[..., None] * step[None, :, :2], axis=2).argmin(1)
+                    high = a[j, 2] + k[np.arange(len(j)), j] * step[j, 2]
+                    z = np.where(v[:, 2] > 1e-3, np.maximum(v[:, 2] + high - bevel, .1), 0)
+                    to.add(np.c_[v[:, :2], z], n, f - at, uv)
+        elif 'outline' in d:                              # a convex one given: a smooth rim all round, the drawing on top
+            prism(edge, d['outline'], d['height'], d.get('bevel', 4), plastic)
+        else:
+            raise_(plastic, edge, q, d['height'], d.get('bevel', 4))
+    for i, (c, shape_) in enumerate(m.get('things', [])):
+        top = M[f'thing{i}'] = Mesh(RAMPS, rough=.3, coat=.4, lamp=c['lamp'], when=1)
+        edge = M[f'thingside{i}'] = Mesh(NONE, int(c['side'], 16), rough=.35, metal=.5, lamp=c['lamp'], when=1)
+        raise_(top, edge, shape_, c['height'], c['bevel'], smooth=1.0)
+    for i, k in enumerate(spec.get('blocks', [])):      # a piece of wall that is there in one of a lamp's pictures
+        top = M[f'block{i}'] = Mesh(RAMPS, rough=.32, coat=.5, lamp=k['lamp'], when=k.get('when', 1))
+        edge = M[f'blockside{i}'] = Mesh(NONE, int(k['side'], 16), rough=.38, coat=.3, lamp=k['lamp'], when=k.get('when', 1))
+        prism(edge, k['plate'], k['height'], k.get('bevel', P['bevel']), top)
+    for i, q in enumerate(spec.get('heaps', [])):
+        heap(M.setdefault('heaps', Mesh(RAMPS, rough=.55, coat=.15)), M.setdefault('heapside' + q['side'], Mesh(NONE, int(q['side'], 16), rough=.6)),
+             polygon(page.shape, q['area']), m['lum'], q)
+    for q in spec.get('stumps', []):
+        stump(M.setdefault('stumps', Mesh(RAMPS, rough=.55, coat=.15)), M.setdefault('stumpside' + q['side'], Mesh(NONE, int(q['side'], 16), rough=.7)),
+              m['lum'], q)
     gate = M['gate'] = Mesh(NONE, MAT['gate'], rough=.35, metal=.7)
     for g in spec.get('gates', []):                     # a flap over the way
+        if 'quad' in g:                                 # one that lies aslant: its four corners, its hinge's two ends
+            q = np.array(g['quad'], float)
+            lo, hi = (np.column_stack([q, np.full(4, z)]) for z in (g['z'], g['z'] + 1.5))
+            gate.add(hi, [(0, 0, 1)] * 4, [(0, 1, 2), (0, 2, 3)])
+            for i in range(4):
+                j = (i + 1) % 4
+                n = np.array([q[j, 1] - q[i, 1], q[i, 0] - q[j, 0]])
+                n = n if n @ ((q[i] + q[j]) / 2 - q.mean(0)) > 0 else -n
+                gate.add([lo[i], lo[j], hi[j], hi[i]], [(*n, 0)] * 4, [(0, 1, 2), (0, 2, 3)])
+            tube(gate, [(x, y, g['z'] + 1) for x, y in g['hinge']], 1.3)
+            continue
         box(gate, *g['at'], g['z'], g['z'] + 1.5)
         tube(gate, [(g['at'][0] - 1.5, g['hinge'], g['z'] + 1), (g['at'][2] + 1.5, g['hinge'], g['z'] + 1)], 1.3)
     return {k: x for k, x in M.items() if x.at}, paths
@@ -921,7 +1374,14 @@ def as_drawn(m, spec, floor, pages):
     same &= ~grow(m['plastic'], 1.5) & ~grow(m['holes'], 1) & ~grow(m['decks'], 1.5)
     for q in m['pads']:
         same &= ~grow(q, 1.5)
+    for w in spec['wires']:
+        if 'z' in w:
+            for a, b in zip(w['points'], w['points'][1:]):
+                same &= ~along(same.shape, a, b, w['r'] + 1.5)
     for g in spec.get('gates', []):
+        if 'quad' in g:
+            same &= ~grow(polygon(same.shape, g['quad']), 3)
+            continue
         x0, y0, x1, y1 = g['at']
         same[int(y0) - 1:int(y1) + 2, int(x0) - 3:int(x1) + 4] = False
     for r in spec['ramps']:
@@ -934,7 +1394,7 @@ def as_drawn(m, spec, floor, pages):
             d = np.array([[np.cos(q), -np.sin(q)], [np.sin(q), np.cos(q)]]) @ (b - a)
             same &= ~along(same.shape, a, a + d, max(f['r']) + 3)
     for t in spec['targets']:
-        x0, y0, x1, y1 = t['at'] if 'at' in t else [f(q[i] for q in t['line']) + e for f, e in ((min, -2), (max, 2)) for i in (0, 1)]
+        x0, y0, x1, y1 = t['at'] if 'at' in t else [f(q[i] for q in t.get('line') or t['outline']) + e for f, e in ((min, -2), (max, 2)) for i in (0, 1)]
         same[int(y0) - 1:int(y1) + 2, int(x0) - 1:int(x1) + 2] = False
     return same
 
@@ -944,6 +1404,9 @@ def build(n, scaler, OUT=OUT):
     if not os.path.exists(where):
         sys.exit(f'table {n}: no description of it yet (tools/tables3d/table{n}.json)')
     spec = json.load(open(where))
+    if spec.get('own_pixels') and scaler != 'nearest':   # its palette tricks do not survive an upscale, as with --hd
+        print(f"table {n}: in its own pixels only, which is what --3d --hd then shows")
+        return
     materials(spec)
     tmp = os.path.join(OUT, f'make{n}')
     os.makedirs(tmp, exist_ok=True)
@@ -955,19 +1418,100 @@ def build(n, scaler, OUT=OUT):
         base, lit, rect, pal, _ = hd_tables.references(n, tmp)
         np.savez(cache, base=base, lit=lit, rects=rect, pal=pal)
         pages = (base, lit)
+    for c in spec.get('comes', []):                     # 'comes': a bumper the game draws only once it is earned
+        x, y, rw, rh = rect[c['lamp']]                  # its lamp's two pictures here: drawn and at rest, and
+        start = np.array(Image.open(os.path.join(tmp, 'start00-page.bmp')))     # the page as the table starts, without it
+        pages = (pages[0].copy(), pages[1].copy())
+        pages[0][y:y + rh, x:x + rw] = pages[1][y:y + rh, x:x + rw]
+        pages[1][y:y + rh, x:x + rw] = start[y:y + rh, x:x + rw]
+    if spec.get('own_pixels'):                          # what 'same' covers is not on the board in play: gone from the
+        pages = tuple(p.copy() for p in pages)          # pictures the running page is told apart from, too
+        for c in spec['same']:
+            ys, xs = np.nonzero(polygon(pages[0].shape, c['at']))
+            for q in pages:
+                q[ys, xs] = q[ys + c['by'][1], xs + c['by'][0]]
     # the parts that are drawn both ways and here are shapes: as the page has them with nothing there
     flat = [pages[0].copy(), pages[1].copy()]
-    for k in [b['lamp'] for b in spec['balls']] + [s['lamp'] for s in spec['slings']]:
+    for k in [b['lamp'] for b in spec['balls'] if not b.get('bare')] + [s['lamp'] for s in spec['slings'] if not s.get('kick')]:
         x, y, rw, rh = rect[k]
         flat[0][y:y + rh, x:x + rw] = pages[1][y:y + rh, x:x + rw]
+    for b in spec['balls']:                            # 'bare': a ball the first picture has: the second is the empty one
+        if b.get('bare'):
+            x, y, rw, rh = rect[b['lamp']]
+            flat[1][y:y + rh, x:x + rw] = pages[0][y:y + rh, x:x + rw]
+    for s in spec['slings']:                           # 'still': nor is its kicked rubber left on the floor in the other
+        if s.get('still'):                             # picture: both have the page as it rests
+            x, y, rw, rh = rect[s['lamp']]
+            flat[1][y:y + rh, x:x + rw] = flat[0][y:y + rh, x:x + rw]
+    for t in spec['targets']:                          # 'bare': the floor under one that stands is as when it is gone
+        if t.get('bare'):
+            x, y, rw, rh = rect[t['lamp']]
+            flat[1][y:y + rh, x:x + rw] = pages[0][y:y + rh, x:x + rw]
     m = read_page(flat[0], spec)
+    for k in spec.get('even_glow', []):                 # a lamp whose lit drawing has a rim darker than the floor: the
+        x, y, rw, rh = rect[k]                          # glow goes by the difference and would draw the unlit one's rim
+        its = (slice(y, y + rh), slice(x, x + rw))      # on the floor. Those pixels as grey as the floor is light
+        colours = pal.reshape(-1, 3).astype(float)
+        light = colours @ [.299, .587, .114]
+        grey = np.nonzero(np.ptp(colours, axis=1) < 8)[0]
+        grey = grey[np.argsort(light[grey])]
+        a, b = flat[0][its], flat[1][its]
+        as_light = grey[np.searchsorted(light[grey], light[a]).clip(0, len(grey) - 1)]
+        flat[1][its] = np.where(light[b] < light[a], as_light, b)
+    if any(f.get('under') for f in spec['flippers']):
+        m['bare'] = bared(n, tmp, spec, pages[0], pages[1], rect, m['plastic'])
     S = 1 if scaler == 'nearest' else hd_tables.N
+    if spec.get('live'):                                # 'live': [x, y, w, h] the game animates and keeps no lamp for:
+        rect = np.concatenate([np.array(rect, int), np.array(spec['live'], int)])   # as a lamp's pixels, read as they are
     inside = np.zeros(m['wires'].shape, bool)
     for x, y, rw, rh in rect:
         inside[y:y + rh, x:x + rw] = True
+    m1 = dict(m)                                        # the second state's masks: a part not yet come is not on it
+    for c in spec.get('comes', []):
+        b = spec['bumpers'][c['bumper']]
+        there = discs(flat[0].shape, [b['at'] + [b['r'] + 2.5]])
+        x, y, rw, rh = rect[c['lamp']]
+        its = rects(flat[0].shape, [[max(0, x - 3), max(0, y - 3), x + rw + 3, y + rh]])     # and the rim left out for it
+        m1['bumpers'] = m1['bumpers'] & ~there
+        m1['plastic'] = (m1['plastic'] & ~its) | (MAT['plastic'][flat[1]] & its)
+        m.setdefault('comes', []).append((c, grow(there | its, 4), m1['plastic']))
     layers, look = [], []
+    arts = [list(art(page, spec, m1 if state else m, copied(bridged(page, m['wires']), page, spec, m['wires']), flat[0] != flat[1]))
+            for state, page in enumerate(flat)]
+    for c in spec.get('comes', []):                     # alike in both states, so that neither glows as a lit lamp: the
+        x, y, rw, rh = rect[c['lamp']]                  # floor as at the start, the tops (its cap) drawn, and on the
+        its = (slice(max(0, y - 1), y + rh), slice(max(0, x - 1), x + rw))     # ramps' layer what stands until then
+        wide = (slice(max(0, y - 15), y + rh + 15), slice(max(0, x - 15), x + rw + 15))     # what stands until then overlaps it
+        same = arts[1][FLOOR][its].copy(), arts[0][TOPS][its].copy(), arts[1][TOPS][wide].copy()      # tops treated as the rest's
+        for a in arts:
+            for k, box_ in ((FLOOR, its), (TOPS, its), (RAMPS, wide)):
+                a[k] = a[k].copy()
+                a[k][box_] = same[k]
+    for c in spec.get('things', []):                    # 'things': what a lamp's picture brings (Enigma's bumpers,
+        x, y, rw, rh = rect[c['lamp']]                  # spikes, bricks): a shape of its own, so the floor stays bare
+        its = (slice(y, y + rh), slice(x, x + rw))      # under it, and what its top shows is there either way
+        shape_ = np.zeros(m['wires'].shape, bool)
+        shape_[its] = (pages[0] != pages[1])[its]
+        shape_ = ~grow(~grow(shape_, 2), 2)             # whole, not only the pixels that changed
+        m.setdefault('things', []).append((c, shape_))
+        for k_, to, at in ((FLOOR, 1, 0), (RAMPS, 0, 1)):
+            arts[to][k_] = arts[to][k_].copy()
+            arts[to][k_][shape_] = arts[at][k_][shape_] if k_ == FLOOR else pages[1][shape_]
+        arts[1][RAMPS] = arts[1][RAMPS].copy()
+        arts[1][RAMPS][shape_] = pages[1][shape_]
+    for c in spec.get('blocks', []):                    # its top alike in both states: there or not, it is no lit lamp
+        x, y, rw, rh = rect[c['lamp']]
+        its, its_state = (slice(y, y + rh), slice(x, x + rw)), c.get('when', 1)
+        arts[1 - its_state][RAMPS] = arts[1 - its_state][RAMPS].copy()
+        arts[1 - its_state][RAMPS][its] = arts[its_state][RAMPS][its]
+    for t in spec['targets']:                           # a flap's face: the standing drawing, no wires over it, in
+        if 'outline' in t:                              # the ramps' layer in both states
+            its = polygon(m['wires'].shape, t['outline'])
+            drawing = filled(pages[t.get('when', 1)], m['wires'] | ~its)
+            for a in arts:
+                a[RAMPS] = np.where(grow(its, 2), drawing, a[RAMPS]).astype(np.uint8)
     for state, page in enumerate(flat):
-        for k, layer in enumerate(art(page, spec, m, copied(bridged(page, m['wires']), page, spec, m['wires']), flat[0] != flat[1])):
+        for k, layer in enumerate(arts[state]):
             q = mixed(layer, pal, n, scaler, tmp)
             if state:                                   # the second state counts only where a lamp is
                 q[~np.repeat(np.repeat(inside, S, 0), S, 1)] = 0
@@ -993,12 +1537,18 @@ def build(n, scaler, OUT=OUT):
                 if on > off:
                     b['lit'] = (k, min(255, int(round((on / off - 1) * 100))))
                 break
+    if spec.get('heaps') or spec.get('stumps'):
+        m['lum'] =pal.reshape(-1, 3).astype(float).mean(1)[flat[0]]
     shape, paths = meshes(flat[0], spec, m)
     read = np.zeros(flat[0].shape + (3,), np.uint8) + 40
     for k, col in (('outside', (0, 0, 0)), ('plastic', (230, 170, 20)), ('holes', (255, 0, 0)), ('bars', (0, 255, 255)), ('flippers', (120, 120, 255)),
                    ('bumpers', (255, 0, 255)), ('posts', (0, 255, 0)), ('slings', (255, 255, 255)), ('decks', (40, 90, 200))):
         read[m[k]] = col
-    ao = shade(m, spec)
+    if spec.get('comes'):                               # the light on the floor: as the table starts
+        later = {c['bumper'] for c in spec['comes']}
+        ao = shade(m1, dict(spec, bumpers=[b for i, b in enumerate(spec['bumpers']) if i not in later]))
+    else:
+        ao = shade(m, spec)
     Image.fromarray(np.concatenate([read, np.repeat((ao * 255).astype(np.uint8)[..., None], 3, 2)] + [pal[x] for x in look], 1)).resize(
         (320 * (2 + len(look)) * 2, read.shape[0] * 2), 0).save(os.path.join(OUT, f'table{n}-read.png'))
     Image.fromarray((as_drawn(m, spec, (look[0], look[LAYERS]), pages) * 255).astype(np.uint8)).save(os.path.join(tmp, 'as-drawn.png'))   # tools/conformance.py
