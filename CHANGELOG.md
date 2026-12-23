@@ -7,6 +7,15 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **3D flippers of the game's own shape**, on all 13 tables: each is traced
+  from the game's drawing, at rest and raised, and swings as far as the game's
+  (tables 11 and 12 had been some 20 degrees short, and the ball hit above what
+  was seen). One shape for the whole swing: half way between the two drawings,
+  within 0.65 of a pixel on tables 1 to 10, about 1 to 2 on 11 to 13, whose
+  raised flipper the game draws differently. Build the scenes again.
+- **African Safari in 3D**: the snake and the tiger stripes are raised floors
+  up to their rails, the ball climbs them from their mouths, and the left ramp
+  stays at the walls' height. Build the scene again (`tools/table3d.py 13`).
 - **Setup asks about the HD tables, 3D tables and backbox art**
   (`tools/assets.py`): `setup.sh`,
   `build-linux.sh` / `build-macos.sh` and `Setup.cmd` offer to build what is

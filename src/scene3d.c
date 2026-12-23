@@ -29,7 +29,7 @@
  *     there, so anything else the game draws on it is shown as it is
  *   the flippers: x, y, rest, sweep (floats); the plunger: four floats
  *   the balls in holes: lamp, when (16 bits), x, y, z (floats)
- *   the ramps: four floats, n (32 bits), n times x, y, z
+ *   the ramps: four floats, n (32 bits; its top bit: four more, the lead's box), n times x, y, z
  *   the meshes: part, layer, entry, lamp, when, shine, and two of nothing (bytes),
  *     roughness, metal, coat (floats), vertices, triangles (32 bits), then
  *     eight floats a vertex and three 32-bit numbers a triangle
@@ -133,7 +133,9 @@ Scene3d *scene3d_open(const uint8_t *file, size_t len, const char **why)
     for (int i = 0; i < s->nramp; i++) {
         S3Ramp *r = &s->ramp[i];
         for (int k = 0; k < 4; k++) r->enter[k] = f32(&in);
-        const uint32_t n = u32(&in);
+        uint32_t n = u32(&in);
+        for (int k = 0; k < 4; k++) r->lead[k] = n & 0x80000000u ? f32(&in) : 0;
+        n &= 0x7FFFFFFFu;
         if (in.bad || n < 2 || n > 10000) return bad(s, raw, why, damaged);
         float *p = malloc(n * 12);
         if (!p) return bad(s, raw, why, "no memory");
@@ -232,6 +234,15 @@ void scene3d_height(const Scene3d *s, S3Height *t, float x, float y, int on_ramp
         return;
     }
     t->ramp = -1;
+    for (int i = 0; i < s->nramp; i++) {                /* up a raised floor, not yet (or no longer) on the ramps */
+        const float *e = s->ramp[i].lead;
+        float off;
+        if (!(x >= e[0] && y >= e[1] && x < e[2] && y < e[3])) continue;
+        const float z = scene3d_ramp_z(s, i, x, y, &off);
+        if (off > ASTRAY) continue;
+        t->z = z; t->vz = 0;
+        return;
+    }
     if (t->z <= 0) { t->z = t->vz = 0; return; }
     t->vz -= FALL * dt;
     t->z += t->vz * dt;

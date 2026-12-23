@@ -777,6 +777,100 @@ def prism(mesh, outline, height, bevel, top_mesh=None):
     (top_mesh or mesh).add(top, np.tile([0.0, 0.0, 1.0], (n + 1, 1)), [(k, (k + 1) % n, n) for k in range(n)])
 
 
+def drawn_flipper(body, band, outline, z):
+    """A flipper of the outline the game draws it with (page points, as it lies at rest): its rubber all round,
+    as wide as drawn, and its top a little inside that"""
+    p = np.array(outline, float)
+    d = np.roll(p, -3, 0) - np.roll(p, 3, 0)            # over a few pixels: a drawing's stairs are no corners
+    out = np.stack([d[:, 1], -d[:, 0]], 1)
+    out /= np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-9)
+    out *= np.sign(((p - p.mean(0)) * out).sum(1).mean())
+    for mesh, inset, z0, z1 in ((band, 0.0, 3.0, z - 3.0), (body, 1.4, z - 4.0, z)):
+        q = p - out * inset
+        n = len(q)
+        turn = np.linspace(0, np.pi / 2, 5)
+        rings = [(0.0, z0, 1.0, 0.0)] + [(1.2 * (1 - np.cos(a)), z1 - 1.2 + 1.2 * np.sin(a), np.cos(a), np.sin(a)) for a in turn]
+        v = np.concatenate([np.column_stack([q - out * i, np.full(n, h)]) for i, h, _, _ in rings])
+        nn = np.concatenate([np.column_stack([out * c, np.full(n, s)]) for _, _, c, s in rings])
+        f = [t for i in range(len(rings) - 1) for k in range(n) for a, b in (((i * n + k), (i * n + (k + 1) % n)),)
+             for t in ((a, b, b + n), (a, b + n, a + n))]
+        mesh.add(v, nn, f)
+        top = q - out * 1.2
+        mesh.add(np.column_stack([np.vstack([top, top.mean(0)]), np.full(n + 1, z1)]), np.tile([0.0, 0.0, 1.0], (n + 1, 1)),
+                 [(k, (k + 1) % n, n) for k in range(n)])
+
+
+def turned(points, about, degrees):
+    a = np.radians(degrees)
+    d = np.array(points, float) - about
+    return d @ np.array([[np.cos(a), np.sin(a)], [-np.sin(a), np.cos(a)]]) + about
+
+
+def between(a, b, rays=360):
+    """The outline half way between two much alike: along each ray from their middle, the mean of the two"""
+    a, b = np.array(a, float), np.array(b, float)
+    mid = (a.mean(0) + b.mean(0)) / 2
+    q = np.linspace(-np.pi, np.pi, rays, endpoint=False)
+    radius = []
+    for p in (a, b):
+        d = p - mid
+        w = np.arctan2(d[:, 1], d[:, 0])
+        o = np.argsort(w)
+        radius.append(np.interp(q, w[o], np.hypot(*d.T)[o], period=2 * np.pi))
+    r = (radius[0] + radius[1]) / 2
+    p = mid + np.stack([r * np.cos(q), r * np.sin(q)], 1)
+    step = np.linalg.norm(np.diff(np.vstack([p, p[:1]]), axis=0), axis=1)      # about a point a pixel again
+    s = np.concatenate([[0], np.cumsum(step)])
+    t = np.linspace(0, s[-1], max(24, int(s[-1])), endpoint=False)
+    p = np.vstack([p, p[:1]])
+    return np.stack([np.interp(t, s, p[:, 0]), np.interp(t, s, p[:, 1])], 1)
+
+
+def clearing(c, x, y):
+    """'clear': the height something must be at x, y to pass over what stands there (a bumper): 'z' within 'r'
+    of 'at', falling away smoothly over the 'fall' pixels past it"""
+    d = np.hypot(x - c['at'][0], y - c['at'][1])
+    k = min(max((d - c['r']) / c['fall'], 0), 1)
+    return c['z'] * (1 - k * k * (3 - 2 * k))
+
+
+def lead_in(spec):
+    """A ramp with a 'lead' has a raised floor before the game calls a ball on it: its path is begun at
+    'from', and rises to 'rise' over the first 'over' pixels (never under the path's own height). --3d takes a
+    ball in the box 'balls' up that floor too. A deck with 'ramp' is that ramp's floor."""
+    for r in spec['ramps']:
+        if 'lead' not in r:
+            continue
+        old = r['path']
+        pts = [dict(at=list(p), z=0, hw=old[0]['hw']) for p in r['lead']['from']] + old
+        done, out = 0.0, []
+        for i, q in enumerate(pts):
+            a = pts[max(i - 1, 0)]['at']
+            for k in (np.linspace(0, 1, 9)[1:] if i else [1]):          # finely: the rise bends between its points
+                at = [a[0] + (q['at'][0] - a[0]) * k, a[1] + (q['at'][1] - a[1]) * k]
+                z = pts[max(i - 1, 0)]['z'] * (1 - k) + q['z'] * k
+                d = done + np.hypot(at[0] - a[0], at[1] - a[1])
+                out.append(dict(at=at, z=max(z, r['lead']['rise'] * min(1, d / r['lead']['over'])), hw=q['hw']))
+            done += np.hypot(q['at'][0] - a[0], q['at'][1] - a[1])
+        r['path'] = out
+    for r in spec['ramps']:                                             # 'top': no higher than that
+        for q in r['path'] if 'top' in r else []:
+            if 'z' in q:
+                q['z'] = min(q['z'], r['top'])
+                if 'clear' in r:                                        # but over what is taller than that
+                    q['z'] = max(q['z'], clearing(r['clear'], *q['at']))
+    for w in spec['wires']:
+        if 'top' in w:
+            z = np.array([max(min(z, w['top']), clearing(w['clear'], x, y) if 'clear' in w else 0)
+                          for x, y, z in w['points']])
+            n = min(8, (len(z) - 1) // 2)                               # no corner where one gives way to the other
+            z = np.convolve(np.pad(z, n, 'edge'), np.ones(2 * n + 1) / (2 * n + 1), 'valid')
+            w['points'] = [[x, y, v] for (x, y, _), v in zip(w['points'], z)]
+    for d in spec.get('decks', []):
+        if 'ramp' in d:
+            d['path'] = next(r for r in spec['ramps'] if r['name'] == d['ramp'])['path']
+
+
 def centre(path, step=1.5):
     """A ramp's centre line. -> points (x, y, z, half width), and how far along each is (0 to 1)"""
     pts, prev = [], None
@@ -1234,9 +1328,14 @@ def meshes(page, spec, m):
         else:
             box(k, *t['at'], 0, t['height'])
     for i, fl in enumerate(spec['flippers']):
+        z = fl['height']
         body = M[f'flipper{i}'] = Mesh(NONE, MAT['flipper'], rough=.35, coat=.4, part=PART_FLIP + i)
         band = M[f'band{i}'] = Mesh(NONE, MAT['band'], rough=.65, part=PART_FLIP + i)
-        z = fl['height']
+        if 'drawn' in fl:
+            # the game's own outline: one shape for the whole swing, half way between how it is drawn down and up
+            drawn_flipper(body, band, between(turned(fl['drawn']['rest'], fl['pivot'], -fl['rest']),
+                                              turned(fl['drawn']['held'], fl['pivot'], -fl['rest'] - fl['sweep'])), z)
+            continue
         bat(band, band, fl['pivot'], fl['tip'], *fl['r'], 3, z - 3, 1.2)
         bat(body, body, fl['pivot'], fl['tip'], fl['r'][0] - 1.4, fl['r'][1] - 1.4, z - 4, z, 1.2)
     p = spec['plunger']                                 # a rod, its spring round it, both to the table's end
@@ -1357,7 +1456,9 @@ def write(path, n, S, spec, pages, layers, ao, rect, shape, paths):
     for b in spec['balls']:
         raw += struct.pack('<2H3f', b['lamp'], b['when'], *b['at'])
     for r, (q, _) in zip(spec['ramps'], paths):
-        raw += struct.pack('<4fI', *r['enter'], len(q)) + q[:, :3].astype('<f4').tobytes()
+        lead = r.get('lead')
+        raw += struct.pack('<4fI', *r['enter'], len(q) | (0x80000000 if lead else 0))
+        raw += (struct.pack('<4f', *lead['balls']) if lead else b'') + q[:, :3].astype('<f4').tobytes()
     for x in shape.values():
         v, nn, t, f = x.arrays()
         raw += struct.pack('<6B2x3f2I', x.part, x.layer, x.entry, x.lamp, x.when, x.shine, x.rough, x.metal, x.coat, len(v), len(f))
@@ -1408,6 +1509,7 @@ def build(n, scaler, OUT=OUT):
         print(f"table {n}: in its own pixels only, which is what --3d --hd then shows")
         return
     materials(spec)
+    lead_in(spec)
     tmp = os.path.join(OUT, f'make{n}')
     os.makedirs(tmp, exist_ok=True)
     cache = os.path.join(tmp, 'pages.npz')

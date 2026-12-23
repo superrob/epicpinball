@@ -21,7 +21,9 @@ typedef struct {
     uint32_t first, count;                         /* of the indices */
 } S3Mesh;
 
-typedef struct { float enter[4]; int n; const float *p; } S3Ramp;  /* where a ball gets on it (x0, y0, x1, y1); its middle, x, y, z each */
+/* Where a ball gets on it (x0, y0, x1, y1); its middle, x, y, z each; and where a ball is on its raised floor
+ * before the game says it is on the ramps (x0, y0, x1, y1; all 0: nowhere) */
+typedef struct { float enter[4]; int n; const float *p; float lead[4]; } S3Ramp;
 
 /* Lengths are the page's pixels: x right, y down the page, z up from the floor */
 typedef struct {
