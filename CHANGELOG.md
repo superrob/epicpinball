@@ -7,6 +7,10 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Smoother 3D walls**: raised from outlines smoothed along their length (no
+  point moved more than a pixel), with the flippers' rims, raised floors, wire
+  rails and the steps between wall heights evened too, and each table's lumpy
+  or bitten spots cleaned up. Build the scenes again.
 - **3D flippers of the game's own shape**, on all 13 tables: each is traced
   from the game's drawing, at rest and raised, and swings as far as the game's
   (tables 11 and 12 had been some 20 degrees short, and the ball hit above what

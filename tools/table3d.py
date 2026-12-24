@@ -248,6 +248,8 @@ def read_page(page, spec):
         if p.sum() < 130 and not (p & (holes | decks | bumpers)).any():
             plastic |= p
     plastic &= ~holes                                   # the cup at a channel's end: a rail's brown, bridged above
+    for q in spec.get('trim', []):                      # 'trim': what the drawing makes a wall bulge with and is none
+        plastic &= ~polygon(shape, q)
     corners = np.zeros(shape, bool)
     corners[:, 0] = corners[:, -1] = True
     outside = flood(~plastic & MAT['outside'][under] & ~rects(shape, spec.get('inside', [])), corners)
@@ -520,49 +522,22 @@ def to_outline(f, reach):
 
 def raise_(mesh, side, mask, height, bevel, base=0.0, smooth=0.85, even=False, only=None):
     """A plate the shape of mask: a top with a rounded edge into `mesh`, its
-    sides into `side`. The outline is the mask's, its steps smoothed out.
-    only: the cells to make of it; the shape is the whole mask's, so two that share it out meet with no seam"""
+    sides into `side`. The outline is the mask's, its steps smoothed out: by
+    blurring, and then along the outline itself (even_outline), from which the
+    rounded edge is measured. even: a flatter round, never so steep that its own
+    shadow takes it. only: the cells to make of it; the shape is the whole
+    mask's, so two that share it out meet with no seam"""
     H, W = mask.shape
     pad = np.pad(mask, 2)
     f = blurred(pad, smooth) - 0.5
-    # how far in from the edge, up to the bevel
-    d = np.full(pad.shape, float(bevel))
-    k = int(np.ceil(bevel)) + 1
-    for dy in range(-k, k + 1):
-        for dx in range(-k, k + 1):
-            r = np.hypot(dx, dy)
-            if 0 < r <= bevel + 0.5:
-                d = np.where(np.roll(~pad, (dy, dx), (0, 1)), np.minimum(d, r - 0.5), d)
-    d = np.where(pad, d, 0)
-    if even == 'exact':                                 # the distance to the smoothed outline itself: no teeth on a top
-        d = blurred(np.where(f > 0, 1, -1) * to_outline(f, bevel + 3), 1.0)     # inside it +, outside -
-        gy, gx = np.gradient(d)
-        size = np.maximum(np.hypot(gx, gy), 1)          # the way out, and along a thin wall's middle none
-        ox, oy = -gx / size, -gy / size
-        d = d.clip(0)
-        lean = 0.7 * (1 - d / max(bevel, 1e-6)).clip(0, 1)
-    elif even:                                          # from the smoothed outline, not pixel by pixel: no teeth along a slant
-        steep = np.gradient(f)
-        size = np.maximum(np.hypot(*steep), 0.04)
-        d = np.where(f > 0, f / size, 0)
-        oy, ox = -steep[0] / size, -steep[1] / size     # the way out, and how far a top leans to it there:
-        lean = 0.7 * (1 - d / max(bevel, 1e-6)).clip(0, 1)     # even with the distance, so the triangles' shapes do not show
-    u = 1 - (d / max(bevel, 1e-6)).clip(0, 1)
-    drop = u * u if even else 1 - np.sqrt(np.maximum(0, 1 - u * u))     # even: a flatter round, never so steep that its
-    deep = bevel * (0.35 if even else 0.9)                             # own shadow takes it, tooth by tooth
-    z = base + height - deep * drop
-    z = z if even else blurred(z, 0.7)                  # even's is smooth as it is, and meets the outline's corners
-    gy, gx = np.gradient(z)
-    fy, fx = np.gradient(blurred(pad, 1.4))
     X, Y = np.meshgrid(np.arange(pad.shape[1]) - 1.5, np.arange(pad.shape[0]) - 1.5)
-    verts, norms, faces, seen = [], [], [], {}
-    sv, sn, sf = [], [], []
+    verts, faces, edges, seen, kept, steps = [], [], [], {}, [], []
 
     def corner(i, j):
         key = (i, j)
         if key not in seen:
             seen[key] = len(verts)
-            verts.append((X[j, i], Y[j, i], z[j, i])); norms.append((ox[j, i] * lean[j, i], oy[j, i] * lean[j, i], 1) if even else (-gx[j, i], -gy[j, i], 1))
+            verts.append((X[j, i], Y[j, i]))
         return seen[key]
 
     def cross(a, b):
@@ -572,15 +547,11 @@ def raise_(mesh, side, mask, height, bevel, base=0.0, smooth=0.85, even=False, o
             t = f[a[1], a[0]] / (f[a[1], a[0]] - f[b[1], b[0]])
             mix = lambda q: q[a[1], a[0]] * (1 - t) + q[b[1], b[0]] * t
             seen[key] = len(verts)
-            verts.append((mix(X), mix(Y), base + height - deep))
-            norms.append((mix(ox) * 0.7, mix(oy) * 0.7, 1) if even else (-mix(gx) - 6 * mix(fx), -mix(gy) - 6 * mix(fy), 1))
-            sides[key] = (mix(ox), mix(oy), 0) if even == 'exact' else (-mix(fx), -mix(fy), 0)
+            verts.append((mix(X), mix(Y)))
         return seen[key]
-    sides = {}
     inside = f > 0
     for j, i in zip(*np.nonzero(inside[:-1, :-1] | inside[1:, :-1] | inside[:-1, 1:] | inside[1:, 1:])):
-        if only is not None and not only[min(max(j - 2, 0), H - 1), min(max(i - 2, 0), W - 1)]:
-            continue
+        mine = only is None or bool(only[min(max(j - 2, 0), H - 1), min(max(i - 2, 0), W - 1)])
         q = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)]
         poly, cut = [], []
         for a, b in zip(q, q[1:] + q[:1]):
@@ -589,24 +560,130 @@ def raise_(mesh, side, mask, height, bevel, base=0.0, smooth=0.85, even=False, o
                 poly.append(corner(*a))
             if ia != ib:
                 poly.append(cross(a, b))
-                cut.append((poly[-1], ia, (a, b) if a < b else (b, a)))
+                cut.append((poly[-1], ia))
         for k in range(1, len(poly) - 1):
-            faces.append((poly[0], poly[k], poly[k + 1]))
-        for (p, out1, kp) in cut:                       # where the outline leaves the shape, to where it comes back
+            faces.append((poly[0], poly[k], poly[k + 1])); kept.append(mine)
+        if only is not None and mine:                   # a neighbouring cell that is another's: the step to it is shut
+            for s, (di, dj) in enumerate(((0, -1), (1, 0), (0, 1), (-1, 0))):
+                a, b = q[s], q[(s + 1) % 4]
+                ia, ib = inside[a[1], a[0]], inside[b[1], b[0]]
+                theirs = not only[min(max(j + dj - 2, 0), H - 1), min(max(i + di - 2, 0), W - 1)]
+                if theirs and (ia or ib):
+                    steps.append((corner(*a) if ia else cross(a, b), corner(*b) if ib else cross(a, b)))
+        for c, (p, out1) in enumerate(cut):             # where the outline leaves the shape, to where it comes back
             if out1:
-                r = cut[(cut.index((p, out1, kp)) + 1) % len(cut)]
-                a, b = verts[p], verts[r[0]]
-                o = len(sv)
-                sv.extend([a, b, (b[0], b[1], base), (a[0], a[1], base)])
-                sn.extend([sides[kp], sides[r[2]], sides[r[2]], sides[kp]])
-                sf.extend([(o, o + 2, o + 1), (o, o + 3, o + 2)])
-    if verts:
-        mesh.add(verts, norms, faces)
-    if sv:
-        sv = np.array(sv, np.float32)
-        n = np.array(sn, np.float32)
-        n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-6)
-        side.add(sv, n, sf)
+                edges.append((p, cut[(c + 1) % len(cut)][0], mine))
+    if not verts:
+        return
+    edges = np.array(edges, int).reshape(-1, 3)
+    v, out = even_outline(np.array(verts, float), edges[:, :2])
+    n = np.tile((0.0, 0.0, 1.0), (len(v), 1))
+    deep = bevel * (0.35 if even else 0.9)
+    z = np.full(len(v), float(base + height))
+    if bevel and len(edges):
+        d, away = from_outline(v, v[edges[:, 0]], v[edges[:, 1]], bevel)
+        onto = np.zeros(len(v), bool); onto[edges[:, :2]] = True
+        away[onto] = out[onto]; d[onto] = 0             # on the outline: its own way out
+        u = 1 - (d / bevel).clip(0, 1)
+        drop = u * u if even else 1 - np.sqrt(np.maximum(0, 1 - u * u))
+        z -= deep * drop
+        lean = 0.7 * u if even else 0.9 * u / np.sqrt(np.maximum(0.06, 1 - u * u))
+        n[:, :2] = away * lean[:, None]
+    if steps:
+        a, b = np.array(steps, int).T
+        d_ = v[b] - v[a]
+        way = np.stack([d_[:, 1], -d_[:, 0]], 1) / np.maximum(np.linalg.norm(d_, axis=1), 1e-9)[:, None]
+        low = np.full(len(a), float(base))
+        sv = np.stack([np.column_stack([v[a], z[a]]), np.column_stack([v[b], z[b]]),
+                       np.column_stack([v[b], low]), np.column_stack([v[a], low])], 1)
+        k = 4 * np.arange(len(a))[:, None]
+        side.add(sv.reshape(-1, 3), np.column_stack([np.repeat(way, 4, 0), np.zeros(4 * len(a))]),
+                 np.concatenate([k + [0, 2, 1], k + [0, 3, 2]]))
+    faces = np.array(faces, int)[np.array(kept, bool)]
+    if len(faces):
+        used, faces = np.unique(faces, return_inverse=True)
+        mesh.add(np.column_stack([v, z])[used], n[used], faces.reshape(-1, 3))
+    edges = edges[edges[:, 2] == 1]
+    if len(edges):
+        a, b = edges[:, 0], edges[:, 1]
+        lip = np.full(len(a), base + height - (deep if bevel else 0))
+        low = np.full(len(a), float(base))
+        sv = np.stack([np.column_stack([v[a], lip]), np.column_stack([v[b], lip]),
+                       np.column_stack([v[b], low]), np.column_stack([v[a], low])], 1)
+        sn = np.stack([out[a], out[b], out[b], out[a]], 1)
+        k = 4 * np.arange(len(a))[:, None]
+        sf = np.concatenate([k + [0, 2, 1], k + [0, 3, 2]])
+        side.add(sv.reshape(-1, 3), np.column_stack([sn.reshape(-1, 2), np.zeros(4 * len(a))]), sf)
+
+
+def even_outline(v, edges, rounds=40, most=0.9):
+    """The points of a shape (x, y), its outline (pairs of them, the shape on the same side of each) freed of the
+    ripples a drawing's steps leave: Taubin's smoothing along it, which takes no size off, no point moved more
+    than `most`; the points near the outline follow. -> the points, and at each on the outline the way out"""
+    out = np.zeros_like(v)
+    if not len(edges):
+        return v, out
+    N = len(v)
+    a, b = edges[:, 0], edges[:, 1]
+    count = np.bincount(a, minlength=N) + np.bincount(b, minlength=N)
+    on = count > 0
+    p = v.copy()
+    for i in range(rounds):
+        total = np.zeros_like(p)
+        np.add.at(total, a, p[b]); np.add.at(total, b, p[a])
+        p[on] += (0.6 if i % 2 == 0 else -0.62) * (total[on] / count[on, None] - p[on])
+        move = p - v
+        far = np.linalg.norm(move, axis=1)
+        p = v + move * np.minimum(1, most / np.maximum(far, 1e-9))[:, None]
+    d = p[b] - p[a]
+    turn = np.stack([d[:, 1], -d[:, 0]], 1)
+    np.add.at(out, a, turn); np.add.at(out, b, turn)
+    out /= np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-9)
+    # the rest of the top follows the outline it is near, so that no triangle is folded over
+    move = p - v
+    near, weight, reach = np.zeros_like(v), np.zeros(N), 2.5
+    ids = np.nonzero(on)[0]
+    order = np.lexsort((v[:, 0], v[:, 1] // 16))
+    for at in range(0, N, 1500):
+        mine = order[at:at + 1500]
+        q = v[mine]
+        m = ids[((v[ids] >= q.min(0) - reach) & (v[ids] <= q.max(0) + reach)).all(1)]
+        if len(m):
+            w = np.maximum(0, 1 - np.linalg.norm(q[:, None] - v[m][None], axis=2) / reach) ** 2
+            near[mine] = w @ move[m]
+            weight[mine] = w.sum(1)
+    inner = ~on & (weight > 0)
+    p[inner] = v[inner] + near[inner] / weight[inner, None] * np.minimum(1, weight[inner])[:, None]
+    return p, out
+
+
+def from_outline(v, a, b, reach):
+    """How far each point v is from the outline's pieces a..b, up to `reach`, and the way to the nearest (unit)"""
+    d, away = np.full(len(v), float(reach)), np.zeros_like(v)
+    mid, ab = (a + b) / 2, b - a
+    L = np.maximum((ab * ab).sum(1), 1e-12)
+    order = np.lexsort((v[:, 0], v[:, 1] // 16))
+    for at in range(0, len(v), 1500):
+        ids = order[at:at + 1500]
+        q = v[ids]
+        m = np.nonzero(((mid >= q.min(0) - reach - 2) & (mid <= q.max(0) + reach + 2)).all(1))[0]
+        if not len(m):
+            continue
+        w = q[:, None] - a[m][None]
+        k = ((w * ab[m]).sum(2) / L[m]).clip(0, 1)
+        gap = ab[m][None] * k[..., None] - w                        # from the point to the nearest of each piece
+        far = np.linalg.norm(gap, axis=2)
+        i = far.argmin(1)
+        best = far[np.arange(len(q)), i]
+        near = best < reach
+        d[ids[near]] = best[near]
+        # the way to the nearest; fading to none midway between two sides that face each other, where which is
+        # nearer changes from one point to the next (a thin wall's middle: else its top is a saw)
+        unit = gap / np.maximum(far, 1e-9)[..., None]
+        one = unit[np.arange(len(q)), i]
+        over = (far - best[:, None] + 2.0 * (1 + (unit * one[:, None]).sum(2)).clip(0, 1)).min(1)
+        away[ids[near]] = (one * (over / 2.0).clip(0, 1)[:, None])[near]
+    return d, away
 
 
 def tube(mesh, points, r, n=8):
@@ -781,6 +858,8 @@ def drawn_flipper(body, band, outline, z):
     """A flipper of the outline the game draws it with (page points, as it lies at rest): its rubber all round,
     as wide as drawn, and its top a little inside that"""
     p = np.array(outline, float)
+    k = np.arange(len(p))
+    p = even_outline(p, np.column_stack([k, np.roll(k, -1)]))[0]
     d = np.roll(p, -3, 0) - np.roll(p, 3, 0)            # over a few pixels: a drawing's stairs are no corners
     out = np.stack([d[:, 1], -d[:, 0]], 1)
     out /= np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-9)
@@ -938,6 +1017,54 @@ def vault(mesh, top_mesh, outline, axis, edge, rise):
         wall(page(ends[i][0], cuts[i]), page(ends[i][1], cuts[i]), z[i], z[i], way * w)
 
 
+def height_along(path, at):
+    """The height of a path (x, y, z a row) where it passes nearest each of the points `at`, between its points"""
+    a, step = path[:-1, :3], np.diff(path[:, :3], axis=0)
+    L = np.maximum((step[:, :2] ** 2).sum(1), 1e-12)
+    out = np.empty(len(at))
+    for s in range(0, len(at), 4000):
+        off = at[s:s + 4000, None] - a[None, :, :2]
+        k = ((off * step[None, :, :2]).sum(2) / L).clip(0, 1)
+        j = np.linalg.norm(off - k[..., None] * step[None, :, :2], axis=2).argmin(1)
+        out[s:s + 4000] = a[j, 2] + k[np.arange(len(j)), j] * step[j, 2]
+    return out
+
+
+def bent(points, step=1.5):
+    """A wire bent through its points (a centripetal Catmull-Rom spline), none closer than a pixel but its ends:
+    no corners at them, and no knots"""
+    p = np.array(points, float)
+    keep = [0]
+    for i in range(1, len(p)):
+        if np.linalg.norm(p[i] - p[keep[-1]]) >= 0.8 or i == len(p) - 1:
+            keep.append(i)
+    p = p[keep]
+    if len(p) < 3:
+        return p
+    p = np.vstack([2 * p[0] - p[1], p, 2 * p[-1] - p[-2]])
+    out = [p[1]]
+    for p0, p1, p2, p3 in zip(p, p[1:], p[2:], p[3:]):
+        t1 = max(np.linalg.norm(p1 - p0), 1e-6) ** 0.5
+        t2 = t1 + max(np.linalg.norm(p2 - p1), 1e-6) ** 0.5
+        t3 = t2 + max(np.linalg.norm(p3 - p2), 1e-6) ** 0.5
+        t = np.linspace(t1, t2, max(1, int(np.ceil(np.linalg.norm(p2 - p1) / step))) + 1)[1:, None]
+        a1 = (t1 - t) / t1 * p0 + t / t1 * p1
+        a2 = (t2 - t) / (t2 - t1) * p1 + (t - t1) / (t2 - t1) * p2
+        a3 = (t3 - t) / (t3 - t2) * p2 + (t - t2) / (t3 - t2) * p3
+        b1 = (t2 - t) / t2 * a1 + t / t2 * a2
+        b2 = (t3 - t) / (t3 - t1) * a2 + (t - t1) / (t3 - t1) * a3
+        out.extend((t2 - t) / (t2 - t1) * b1 + (t - t1) / (t2 - t1) * b2)
+    return np.array(out)
+
+
+def rounded_rail(points, passes=12):
+    """An offset rail without the folds of a tight bend: smoothed, its ends where they were"""
+    p = np.array(points, float)
+    for _ in range(passes if len(p) > 4 else 0):
+        p[1:-1] = (p[:-2] + 2 * p[1:-1] + p[2:]) / 4
+    return p
+
+
 def deck(tops, side, mask, p, thick=1.5, outline=None, arch=None):
     """A raised floor the shape of mask, as high as the path along it (ramp); or a bar of the convex
     `outline`, its edges smooth ones"""
@@ -950,8 +1077,7 @@ def deck(tops, side, mask, p, thick=1.5, outline=None, arch=None):
         raise_(t, s, mask, thick, 0.6)
     for to, m in ((tops, t), (side, s)):
         for v, n, f, uv, at in zip(m.v, m.n, m.f, m.t, np.cumsum([0] + [len(q) for q in m.v])):
-            near = ((v[:, None, :2] - p[None, :, :2]) ** 2).sum(-1).argmin(1)
-            to.add(np.c_[v[:, :2], v[:, 2] + p[near, 2]], n, f - at, uv)
+            to.add(np.c_[v[:, :2], v[:, 2] + height_along(p, v[:, :2])], n, f - at, uv)
 
 
 def heap(tops, side, mask, lum, q):
@@ -1062,21 +1188,21 @@ def ramp(r, tops, rail, middle, wall):
                     wv = np.stack([np.column_stack([at, foot]), np.column_stack([at, top])], 1).reshape(-1, 3)
                     wn = np.repeat(np.column_stack([out, np.zeros(len(out))]), 2, 0)
                     wall.add(wv, wn, [t_ for i in range(len(q) - 1) for t_ in ((2 * i, 2 * i + 1, 2 * i + 3), (2 * i, 2 * i + 3, 2 * i + 2))])
-                tube(rail, np.column_stack([q[:, :2] + m * q[:, 3:] * k, top]), 1.1)
+                tube(rail, rounded_rail(np.column_stack([q[:, :2] + m * q[:, 3:] * k, top])), 1.1)
     if not isinstance(r['rails'][0], list):
         a, b = r['rails']
     else:                                               # its two sides', each on its own, and the wire down its middle
         for k, (a, b) in zip((-1, 1), r['rails']):
             on = (s >= a) & (s <= b)
             if on.sum() > 1:
-                tube(rail, np.concatenate([p[on, :2] + n[on] * p[on, 3:] * k, p[on, 2:3] + 7], 1), 1.1)
+                tube(rail, rounded_rail(np.concatenate([p[on, :2] + n[on] * p[on, 3:] * k, p[on, 2:3] + 7], 1)), 1.1)
         on = (s >= r['middle'][0]) & (s <= r['middle'][1])
         if on.sum() > 1:
             tube(middle, p[on, :3] - [0, 0, 1.0], 0.9)
         return p, s
     on = (s >= a) & (s <= b)
     q, m = p[on], n[on]
-    sides = [np.concatenate([q[:, :2] + m * q[:, 3:] * k, q[:, 2:3] + 7], 1) for k in (-1, 1)]
+    sides = [rounded_rail(np.concatenate([q[:, :2] + m * q[:, 3:] * k, q[:, 2:3] + 7], 1)) for k in (-1, 1)]
     if r.get('cup'):                                    # one wire: down one side, round the end, up the other
         e, w = q[-1], t[on][-1]
         c = [np.append(e[:2] + (m[-1] * np.cos(g) * -1 + w * np.sin(g)) * e[3], e[2] + 7) for g in np.linspace(0, np.pi, 15)[1:-1]]
@@ -1363,7 +1489,7 @@ def meshes(page, spec, m):
         mesh = white if w.get('white') else wall if w.get('steel') else middle if w.get('middle') else rail
         if 'paint' in w:                                # enamelled wire, its colour an entry of its own
             mesh = M.setdefault('paint' + w['paint'], Mesh(NONE, int(w['paint'], 16), rough=.22, metal=.35, coat=.6))
-        tube(mesh, at, w['r'])
+        tube(mesh, bent(at), w['r'])
     lip =M['lip'] = Mesh(NONE, MAT['colour'], rough=.35, coat=.4)
     for d in spec.get('decks', []):
         sides = M.setdefault('lip' + d['side'], Mesh(NONE, int(d['side'], 16), rough=.3, metal=.8)) if 'side' in d else lip   # a metal bar's own
