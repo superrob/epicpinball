@@ -39,6 +39,7 @@
 #include "motion.h"
 #include "scene3d.h"
 #include "gl3d.h"
+#include "png.h"
 #include "displays.h"
 #include <ctype.h>
 #ifdef _WIN32
@@ -714,13 +715,13 @@ static int quit_req, is_full;
 static void set_fullscreen(int on);
 static void open_file(const char *path);
 
-/* PrtSc: what is on screen, to screenshots/epic-NNN.bmp */
+/* PrtSc: what is on screen, to screenshots/epic-NNN.png */
 static void screenshot_key(void)
 {
     char p[256];
     _mkdir("screenshots");
     for (int n = 0; n < 1000; n++) {
-        snprintf(p, sizeof p, "screenshots/epic-%03d.bmp", n);
+        snprintf(p, sizeof p, "screenshots/epic-%03d.png", n);
         FILE *f = fopen(p, "rb");
         if (!f) { host_snapshot(p); return; }
         fclose(f);
@@ -2218,58 +2219,32 @@ void host_frame(void)
     window_frame();
 }
 
-static void write_bmp(const char *path, const uint32_t *px, int w, int h)
-{
-    FILE *f = fopen(path, "wb");
-    if (!f) return;
-    uint32_t sz = 54 + w * h * 4, off = 54, hs = 40, zero = 0, img = w * h * 4;
-    int32_t bw = w, bh = -h; uint16_t planes = 1, bpp = 32;
-    fwrite("BM", 1, 2, f); fwrite(&sz, 4, 1, f); fwrite(&zero, 4, 1, f); fwrite(&off, 4, 1, f);
-    fwrite(&hs, 4, 1, f); fwrite(&bw, 4, 1, f); fwrite(&bh, 4, 1, f); fwrite(&planes, 2, 1, f);
-    fwrite(&bpp, 2, 1, f); fwrite(&zero, 4, 1, f); fwrite(&img, 4, 1, f);
-    fwrite(&zero, 4, 1, f); fwrite(&zero, 4, 1, f); fwrite(&zero, 4, 1, f); fwrite(&zero, 4, 1, f);
-    fwrite(px, 4, (size_t)w * h, f);
-    fclose(f);
-}
-
-/* 8 bits a pixel, pal its 256 colours (r, g, b) */
-static void write_bmp8(const char *path, const uint8_t *px, int w, int h, const uint8_t *pal)
-{
-    FILE *f = fopen(path, "wb");
-    if (!f) return;
-    const uint32_t row = (uint32_t)(w + 3) & ~3u, img = row * h, off = 54 + 1024, sz = off + img, hs = 40, zero = 0, n = 256;
-    const int32_t bw = w, bh = -h; const uint16_t planes = 1, bpp = 8;
-    fwrite("BM", 1, 2, f); fwrite(&sz, 4, 1, f); fwrite(&zero, 4, 1, f); fwrite(&off, 4, 1, f);
-    fwrite(&hs, 4, 1, f); fwrite(&bw, 4, 1, f); fwrite(&bh, 4, 1, f); fwrite(&planes, 2, 1, f);
-    fwrite(&bpp, 2, 1, f); fwrite(&zero, 4, 1, f); fwrite(&img, 4, 1, f);
-    fwrite(&zero, 4, 1, f); fwrite(&zero, 4, 1, f); fwrite(&n, 4, 1, f); fwrite(&zero, 4, 1, f);
-    for (int i = 0; i < 256; i++) { const uint8_t q[4] = { pal[i * 3 + 2], pal[i * 3 + 1], pal[i * 3], 0 }; fwrite(q, 1, 4, f); }
-    for (int y = 0; y < h; y++) { fwrite(px + y * w, 1, w, f); fwrite(&zero, 1, row - w, f); }
-    fclose(f);
-}
-
 static void write_view(const char *path, const uint32_t *f, int w, int h, double aspect, const Present *s)
 {
     if (g_opt.present_w > 0) {
         size_t n = (size_t)g_opt.present_w * g_opt.present_h;
         uint32_t *out = malloc(n * 4);
         if (out && present_offscreen(f, w, h, aspect, s, g_opt.present_w, g_opt.present_h, out))
-            write_bmp(path, out, g_opt.present_w, g_opt.present_h);
+            png_write_bgrx(path, out, g_opt.present_w, g_opt.present_h, (size_t)g_opt.present_w * 4);
         else
             fprintf(stderr, "[present] %s: no presenter, not written\n", path);
         free(out);
         return;
     }
-    write_bmp(path, f, w, h);
+    png_write_bgrx(path, f, w, h, (size_t)w * 4);
 }
 
-/* The picture as a BMP: the game's own frame, or with --present the
+/* The picture as a PNG: the game's own frame, or with --present the
  * presenter's output at that size -- a run nobody watched still says where
  * it got to. In a cabinet, the playfield (upright unless presented) and
- * beside it NAME-score.bmp, the scoreboard, and with --backbox
- * NAME-backbox.bmp. */
+ * beside it NAME-score.png, the scoreboard, and with --backbox
+ * NAME-backbox.png. A name ending in .bmp is written as .png. */
 void host_snapshot(const char *path)
 {
+    char name[600], second[600];
+    png_name(name, sizeof name, path, "");
+    const size_t len = strlen(path);
+    if (len >= 4 && !_stricmp(path + len - 4, ".bmp")) fprintf(stderr, "[shot] pictures are PNG: %s\n", name);
     compose_view();
     Present v = playfield_how();
     int vw, vh;
@@ -2281,36 +2256,33 @@ void host_snapshot(const char *path)
         if (g_opt.present_w <= 0) how.turn = 0;        /* upright unless presented */
         uint32_t *px = malloc((size_t)sx * sy * 4);
         solid = px && gl3d_shot(scene, &pose, scene_board(), &how, sx, sy, px);
-        if (solid) write_bmp(path, px, sx, sy);
+        if (solid) png_write_bgrx(name, px, sx, sy, (size_t)sx * 4);
         free(px);
     }
     if (!solid) {
         const uint32_t *vpx = view(&vw, &vh, &v, 0);    /* with --hd, the HD picture */
-        write_view(path, vpx, vw, vh, frame_aspect, &v);
+        write_view(name, vpx, vw, vh, frame_aspect, &v);
     }
-    size_t n = strlen(path);
-    if (n >= 4 && !_stricmp(path + n - 4, ".bmp")) n -= 4;
-    char second[600];
-    if (g_opt.shot_pages) {                          /* NAME-page.bmp: the table's page, its own bytes */
+    if (g_opt.shot_pages) {                          /* NAME-page.png: the table's page, its own bytes */
         static uint8_t page[320 * 400], pal[768];
         int pw, ph;
         if (vga_page_bytes(page, &pw, &ph, pal, 0)) {
-            snprintf(second, sizeof second, "%.*s-page.bmp", (int)n, path);
-            write_bmp8(second, page, pw, ph, pal);
+            png_name(second, sizeof second, path, "-page");
+            png_write_pal(second, page, pw, ph, pal);
         }
     }
-    if (dmd_on()) {                                  /* NAME-dmd.bmp: the 128x32 picture itself */
-        snprintf(second, sizeof second, "%.*s-dmd.bmp", (int)n, path);
-        write_bmp(second, dmd_px, DMD_W, DMD_H);
+    if (dmd_on()) {                                  /* NAME-dmd.png: the 128x32 picture itself */
+        png_name(second, sizeof second, path, "-dmd");
+        png_write_bgrx(second, dmd_px, DMD_W, DMD_H, DMD_W * 4);
     }
-    if (g_opt.cabinet && backbox_on()) {             /* NAME-backbox.bmp: at --present's shape, or 16:9 */
+    if (g_opt.cabinet && backbox_on()) {             /* NAME-backbox.png: at --present's shape, or 16:9 */
         const uint32_t *px; int w, h;
         backbox_picture(g_opt.present_w > 0 ? (double)g_opt.present_w / g_opt.present_h : 16.0 / 9, &px, &w, &h);
-        snprintf(second, sizeof second, "%.*s-backbox.bmp", (int)n, path);
+        png_name(second, sizeof second, path, "-backbox");
         if (px) write_view(second, px, w, h, (double)w / h, &bb_how);
     }
     if (!g_opt.cabinet || g_opt.dmd || g_opt.dmd_device) return;   /* the DMD took the scoreboard's place */
-    snprintf(second, sizeof second, "%.*s-score.bmp", (int)n, path);
+    png_name(second, sizeof second, path, "-score");
     Present how = S;
     how.rot = how.bars = how.stretch = 0;
     write_view(second, score, sw, sh, (double)sw / sh, &how);

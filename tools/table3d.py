@@ -1639,7 +1639,7 @@ def build(n, scaler, OUT=OUT):
     tmp = os.path.join(OUT, f'make{n}')
     os.makedirs(tmp, exist_ok=True)
     cache = os.path.join(tmp, 'pages.npz')
-    if os.path.exists(cache):
+    if os.path.exists(cache) and os.path.exists(os.path.join(tmp, 'start00-page.png')):
         c = np.load(cache)
         pages, rect, pal = (c['base'], c['lit']), c['rects'], c['pal']
     else:
@@ -1648,7 +1648,7 @@ def build(n, scaler, OUT=OUT):
         pages = (base, lit)
     for c in spec.get('comes', []):                     # 'comes': a bumper the game draws only once it is earned
         x, y, rw, rh = rect[c['lamp']]                  # its lamp's two pictures here: drawn and at rest, and
-        start = np.array(Image.open(os.path.join(tmp, 'start00-page.bmp')))     # the page as the table starts, without it
+        start = np.array(Image.open(os.path.join(tmp, 'start00-page.png')))     # the page as the table starts, without it
         pages = (pages[0].copy(), pages[1].copy())
         pages[0][y:y + rh, x:x + rw] = pages[1][y:y + rh, x:x + rw]
         pages[1][y:y + rh, x:x + rw] = start[y:y + rh, x:x + rw]

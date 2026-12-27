@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- **Screenshots are PNG**, not BMP: PrtSc (`screenshots/epic-NNN.png`),
+  `--shot`, `--shot-at` and the files beside it, and the settings tool's
+  `--shot`. Lossless, and several times smaller, so what the HD and 3D builds
+  and the conformance runs leave in `work/` is too. A `--shot-at` name ending
+  in `.bmp` is written as `.png`, and a line says so.
+- **Conformance runs in memory** on Linux, where there are 3 GB to spare, and
+  leaves nothing on the disk. `--keep` puts the frames, sound and logs in
+  `work/conformance/` as before.
+
 ### Added
 - **Smoother 3D walls**: raised from outlines smoothed along their length (no
   point moved more than a pixel), with the flippers' rims, raised floors, wire

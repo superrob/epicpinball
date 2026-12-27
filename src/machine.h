@@ -26,7 +26,7 @@ typedef struct {
     const char *record;       /* --record out.mp4 */
     double seconds;           /* stop after this long (0 = never) */
     const char *keys;         /* scripted input: "ms:key,ms:key" */
-    const char *shots;        /* --shot-at "ms:file.bmp,..." */
+    const char *shots;        /* --shot-at "ms:file.png,..." */
     const char *wav;          /* --wav out.wav: the audio, no ffmpeg needed */
     int mute;
     int trace;                /* RECOMP_TRACE-ish logging of DOS calls */
@@ -67,7 +67,7 @@ typedef struct {
     const char *room_light;   /* --room-light N: its room's light, in percent */
     const char *camera;       /* --camera N: the desktop camera's degrees above the playfield */
     const char *eye;          /* --eye UP,BACK: with --cabinet, where the player's eyes are, in percent of the table's length */
-    int shot_pages;           /* --shot-pages: with each --shot-at, NAME-page.bmp, the table's page as its own bytes */
+    int shot_pages;           /* --shot-pages: with each --shot-at, NAME-page.png, the table's page as its own bytes */
 } Options;
 extern Options g_opt;
 

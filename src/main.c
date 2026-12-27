@@ -89,9 +89,9 @@
  *   --nudge-velocity  with --nudge-trace: its values are the cabinet's velocity,
  *                     as a board set to report velocity gives (is_velocity)
  *   --trace           log DOS calls to stderr
- *   --shot FILE.bmp   write the last frame at exit
- *   --shot-at LIST    frames at emulated times: "ms:file.bmp,..."
- *   --shot-pages      with each of them NAME-page.bmp: the table's page as its own bytes, 8 bits a
+ *   --shot FILE.png   write the last frame at exit
+ *   --shot-at LIST    frames at emulated times: "ms:file.png,..."
+ *   --shot-pages      with each of them NAME-page.png: the table's page as its own bytes, 8 bits a
  *                     pixel with the palette as it is (tools/hd_tables.py builds from these)
  *   --wav OUT.wav     write the audio (no ffmpeg needed)
  */

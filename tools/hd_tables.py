@@ -132,7 +132,7 @@ def capture(n, tmp):
     code, _ = conformance.run(tmp, (up + 6500) / 1000, keys, shots, ['--cabinet', '--shot-pages'])
     pages, pals = [], []
     for name in sorted(shots, key=shots.get):
-        p = os.path.join(tmp, name + '-page.bmp')
+        p = os.path.join(tmp, name + '-page.png')
         if not os.path.exists(p):
             continue
         im = Image.open(p)
@@ -220,7 +220,7 @@ def flippers(n, tmp, base, lit, rects):
         inlamp[y:y + h, x:x + w] = True
     found = []
     for side in 'lr':
-        frames = [np.array(Image.open(f)) for f in (os.path.join(sub, f'{side}{k:03d}-page.bmp') for k in range(FRAMES)) if os.path.exists(f)]
+        frames = [np.array(Image.open(f)) for f in (os.path.join(sub, f'{side}{k:03d}-page.png') for k in range(FRAMES)) if os.path.exists(f)]
         if code or len(frames) < FRAMES // 2:
             sys.exit(f'table {n}: the flippers\' run failed ({sub}/run.log)')
         rest = frames[0]
@@ -350,7 +350,7 @@ def plunger(n, tmp, base, lit, rects):
     sub = os.path.join(tmp, 'plunger')
     os.makedirs(sub, exist_ok=True)
     code, _ = conformance.run(sub, (p + 1500 + HOLD + AFTER) / 1000, keys, shots, ['--cabinet', '--shot-pages'])
-    frames = [np.array(Image.open(f)) for f in (os.path.join(sub, f'{k}-page.bmp') for k in sorted(shots)) if os.path.exists(f)]
+    frames = [np.array(Image.open(f)) for f in (os.path.join(sub, f'{k}-page.png') for k in sorted(shots)) if os.path.exists(f)]
     if code or len(frames) < len(shots) - 2:
         sys.exit(f'table {n}: the plunger\'s run failed ({sub}/run.log)')
     held = frames[:(100 + HOLD) // STEP - 3]               # until Space is let go

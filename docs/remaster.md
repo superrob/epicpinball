@@ -209,7 +209,7 @@ fill that display instead; a scoreboard is still placed by hand. On Wayland (`SD
 the scoreboard cannot be placed: it opens where the compositor puts it.
 
 With one display there is no backbox, and a line says so. A headless run's
-`--shot-at` writes `NAME-backbox.bmp` beside the playfield, 16:9 or at
+`--shot-at` writes `NAME-backbox.png` beside the playfield, 16:9 or at
 `--present`'s shape.
 
 Solenoids and an analog plunger are set up separately:
@@ -632,11 +632,11 @@ All of the above, with SDL2 doing what Win32 and Direct3D do on Windows
 ## Testing it
 
 With `--cabinet` each shot is the playfield, upright, and beside it
-`NAME-score.bmp`, the scoreboard; `--present` turns the playfield by
+`NAME-score.png`, the scoreboard; `--present` turns the playfield by
 `--rotate` as the window would. `--record` is always the game's own picture.
 
 With `--hd` a shot is the HD picture, and `--shot-pages` writes beside each
-shot `NAME-page.bmp`, the table's page as its bytes. The harness builds
+shot `NAME-page.png`, the table's page as its bytes. The harness builds
 tables 1 and 9's HD pages with `--scaler nearest` and checks that `--hd`
 then shows the game's own picture four times the size, byte for byte, in the
 cabinet's playfield and the whole table, through table 1's dimming, a pull

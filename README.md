@@ -340,7 +340,7 @@ actions ([docs](docs/cabinet-feedback.md#keys-and-buttons)).
 | `--headless` | no window, no audio device, deterministic time — works over RDP |
 | `--record out.mp4` | video and audio through ffmpeg (with `--headless`: unattended) |
 | `--keys "ms:KEY[+holdms],..."` | scripted input at emulated times, e.g. `"22000:ENTER,24000:ENTER"` |
-| `--seconds N`, `--shot-at "ms:file.bmp,..."`, `--wav out.wav`, `--trace` | testing |
+| `--seconds N`, `--shot-at "ms:file.png,..."`, `--wav out.wav`, `--trace` | testing |
 | `--present WxH` | `--shot-at` frames through the presenter at that size, headless |
 
 ```powershell

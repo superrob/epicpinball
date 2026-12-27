@@ -1760,7 +1760,7 @@ def table_page(n, tmp):
     """Table n's playfield page, as --cabinet shows it once the table is up."""
     keys, up, _ = conformance.table_keys(n)
     code, log = conformance.run(tmp, (up + 5000) / 1000, keys, {'page': up + 4500}, ['--cabinet'])
-    path = os.path.join(tmp, 'page.bmp')
+    path = os.path.join(tmp, 'page.png')
     if code or not os.path.exists(path):
         sys.exit(f'table {n}: the run failed ({tmp}/run.log)')
     img = np.array(Image.open(path).convert('RGB'))

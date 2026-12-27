@@ -3,12 +3,15 @@
 ```
 py tools/conformance.py            # needs your game data in original/ and a build
 py tools/conformance.py --update   # record the current count as the new baseline
+py tools/conformance.py --keep     # leave the frames, audio and logs in work/conformance/
 ```
 
 Current figure (2026-12-22, Linux): **206/206.** The whole run takes under two minutes:
 headless time is deterministic and runs far faster than real time
-([architecture](architecture.md#time)). Frames, audio and logs of the last run
-stay in `work/conformance/` to explain any FAIL. On macOS (Apple Silicon, 2026-12-22):
+([architecture](architecture.md#time)). On Linux what a run writes (about
+1.3 GB) is held in memory, in `/dev/shm`, and dropped at the end; with less
+than 3 GB to spare, on Windows and macOS, or with `--keep`, the frames, audio
+and logs stay in `work/conformance/` to explain any FAIL. On macOS (Apple Silicon, 2026-12-22):
 193/193 of 206, the HD checks run with `work/hd/venv/bin/python`; the 13
 `--3d` checks are skipped there.
 

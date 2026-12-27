@@ -165,7 +165,7 @@ Everything here is in the two files, by hand: [remaster.md](remaster.md)
 
 ## What was tested
 
-On Linux, with no one there: every page drawn (`--page N --shot FILE.bmp`),
+On Linux, with no one there: every page drawn (`--page N --shot FILE.png`),
 an import of this machine's VPinball 10.8.1 settings, and the self-test's
 imports of all three formats; then on a cabinet (a Pinscape Pico, a ZeDMD,
 exciters), with its VPinball settings imported.

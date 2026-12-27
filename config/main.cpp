@@ -12,12 +12,13 @@
  * front; the modes are read when it starts.
  *
  *   epicpinball-config [--save DIR]      (default: saves, as the game's)
- *       --page N --shot FILE.bmp         page N (0-6) drawn, saved as a picture, and out:
+ *       --page N --shot FILE.png         page N (0-6) drawn, saved as a picture, and out:
  *                                        for the docs and for checking it with no one there
  */
 extern "C" {
 #include "ini.h"
 #include "keys.h"
+#include "png.h"
 #include "vpx_import.h"
 #include "displays.h"
 extern const char k_controller_default[];
@@ -1792,8 +1793,12 @@ static int start(int argc, char **argv)
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--save") && i + 1 < argc) g_save = argv[++i];
         else if (!strcmp(argv[i], "--page") && i + 1 < argc) g_page = atoi(argv[++i]) % 7;
-        else if (!strcmp(argv[i], "--shot") && i + 1 < argc) g_shot = argv[++i];
-        else { fprintf(stderr, "usage: epicpinball-config [--save DIR] [--page N --shot FILE.bmp]\n"); return 2; }
+        else if (!strcmp(argv[i], "--shot") && i + 1 < argc) {
+            static char shot[600];
+            png_name(shot, sizeof shot, argv[++i], "");
+            g_shot = shot;
+        }
+        else { fprintf(stderr, "usage: epicpinball-config [--save DIR] [--page N --shot FILE.png]\n"); return 2; }
     }
     make_dir(g_save.c_str());
     g_ini = g_save + "/epicpinball.ini";
@@ -1890,22 +1895,6 @@ static bool shot_due()
     return g_shot && ++frames >= 20 && since_recorded >= 3;
 }
 
-/* 32-bit BGRA rows, top first, as a BMP */
-static void save_bmp(const char *path, const uint8_t *px, int w, int h, int pitch)
-{
-    FILE *f = fopen(path, "wb");
-    if (!f) return;
-    const uint32_t size = 54 + (uint32_t)w * h * 4;
-    uint8_t hd[54] = { 'B', 'M' };
-    auto put32 = [&](int at, uint32_t v) { for (int i = 0; i < 4; i++) hd[at + i] = (uint8_t)(v >> (8 * i)); };
-    put32(2, size); put32(10, 54); put32(14, 40); put32(18, (uint32_t)w); put32(22, (uint32_t)-h);
-    hd[26] = 1; hd[28] = 32;
-    put32(34, (uint32_t)w * h * 4);
-    fwrite(hd, 1, 54, f);
-    for (int y = 0; y < h; y++) fwrite(px + (size_t)y * pitch, 4, (size_t)w, f);
-    fclose(f);
-}
-
 #ifdef _WIN32
 /* Win32 and Direct3D 11, as the game's own window on Windows */
 static ID3D11Device *g_dev;
@@ -1976,7 +1965,7 @@ static void d3d_shot(const char *path)
         g_ctx->CopyResource(copy, back);
         D3D11_MAPPED_SUBRESOURCE m;
         if (SUCCEEDED(g_ctx->Map(copy, 0, D3D11_MAP_READ, 0, &m))) {
-            save_bmp(path, (const uint8_t *)m.pData, (int)td.Width, (int)td.Height, (int)m.RowPitch);
+            png_write_bgrx(path, m.pData, (int)td.Width, (int)td.Height, m.RowPitch);
             g_ctx->Unmap(copy, 0);
         }
         copy->Release();
@@ -2118,7 +2107,7 @@ int main(int argc, char **argv)
             int w, h;
             SDL_GetRendererOutputSize(ren, &w, &h);
             std::vector<uint8_t> px((size_t)w * h * 4);
-            if (!SDL_RenderReadPixels(ren, nullptr, SDL_PIXELFORMAT_ARGB8888, px.data(), w * 4)) save_bmp(g_shot, px.data(), w, h, w * 4);
+            if (!SDL_RenderReadPixels(ren, nullptr, SDL_PIXELFORMAT_ARGB8888, px.data(), w * 4)) png_write_bgrx(g_shot, px.data(), w, h, (size_t)w * 4);
             g_quit = true;
         }
         SDL_RenderPresent(ren);
