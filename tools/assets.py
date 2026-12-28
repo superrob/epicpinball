@@ -6,6 +6,7 @@ Setup.cmd run this once the game is built.
 
     python3 tools/assets.py             # ask about what is not built yet
     python3 tools/assets.py --hd --3d --backbox   # build those without asking
+    python3 tools/assets.py --jobs 1            # HD and 3D tables one at a time, not side by side
 
 What it builds, it builds from your copy, into work/ (docs/remaster.md, "HD
 tables" and "The backbox"; docs/3d.md). The Python packages it needs go into
@@ -101,7 +102,7 @@ def clock(seconds):
 
 
 def each(what, tables, *cmd):
-    """The tool once a table, saying how far it is and about how long is left."""
+    """The tool once a table, one at a time, saying how far it is and about how long is left."""
     say(f'\n{what}: {len(tables)} to build')
     started = time.monotonic()
     for done, n in enumerate(tables):
@@ -110,6 +111,18 @@ def each(what, tables, *cmd):
             left = f', about {clock((time.monotonic() - started) / done * (len(tables) - done))} left'
         say(f'[{done + 1}/{len(tables)}] table {n}{left}')
         run(*cmd, str(n))
+    say(f'{what}: done in {clock(time.monotonic() - started)}')
+
+
+def at_once(what, tables, *cmd):
+    """The tool for all of them: it builds several side by side, and says how
+    far it is (tools/hd_tables.py)."""
+    say(f'\n{what}: {len(tables)} to build')
+    started = time.monotonic()
+    try:
+        run(*cmd, *map(str, tables))
+    except RuntimeError:                    # the tool has said which table; run() would name the first
+        raise RuntimeError(f'{what} (above)') from None
     say(f'{what}: done in {clock(time.monotonic() - started)}')
 
 
@@ -167,6 +180,12 @@ def ask(question):
 
 def main():
     args = sys.argv[1:]
+    jobs = []
+    if '--jobs' in args:
+        i = args.index('--jobs')
+        jobs, args = args[i:i + 2], args[:i] + args[i + 2:]
+        if len(jobs) != 2 or not jobs[1].isdigit() or not int(jobs[1]):
+            sys.exit(__doc__.strip())
     if any(a not in ('--hd', '--3d', '--backbox') for a in args):
         sys.exit(__doc__.strip())
     if not os.path.exists(conformance.EXE) or not os.path.exists(os.path.join(ROOT, 'original', 'EP1.EXE')):
@@ -203,11 +222,11 @@ def main():
     try:
         tools(want_hd or upscale_3d, want_backbox)
         if want_hd and hd_wanting():
-            each('HD tables', hd_wanting(), PYTHON, 'tools/hd_tables.py')
+            at_once('HD tables', hd_wanting(), PYTHON, 'tools/hd_tables.py', *jobs)
         if want_3d and scenes_wanting(False):
-            each('3D tables', scenes_wanting(False), PYTHON, 'tools/table3d.py')
+            at_once('3D tables', scenes_wanting(False), PYTHON, 'tools/table3d.py', *jobs)
         if upscale_3d and scenes_wanting(True):
-            each('3D tables, upscaled', scenes_wanting(True), PYTHON, 'tools/table3d.py', '--scaler', 'realesrgan')
+            at_once('3D tables, upscaled', scenes_wanting(True), PYTHON, 'tools/table3d.py', '--scaler', 'realesrgan', *jobs)
         if want_backbox and backbox_wanting():
             each('Backbox art', backbox_wanting(), PYTHON, 'tools/backbox_art.py')
     except (RuntimeError, OSError) as e:

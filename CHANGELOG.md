@@ -25,7 +25,7 @@ All notable changes to this project are documented here. The format follows
   `build-linux.sh` / `build-macos.sh` and `Setup.cmd` offer to build what is
   not built, fetching the Python packages and the upscaler's model into
   `work/hd/`. Nothing is asked with `--yes`, `--no-assets` or no terminal. While
-  building, it says which table it is on and about how long is left.
+  building, it says which tables are done and about how long is left.
 - **The 3D tables on Windows**: `--3d` draws there as on Linux, with F8, the
   camera by mouse and PageUp/PageDown, cabinet mode, and its box in the
   settings tool. Tried with the Windows build under Wine, not yet on Windows.
@@ -386,6 +386,13 @@ All notable changes to this project are documented here. The format follows
 - `--feedback-log` and `--plunger-trace`, for testing both. Conformance 152.
 
 ### Changed
+- **HD and 3D tables build faster.** Several are built side by side, by
+  `tools/hd_tables.py`, `tools/table3d.py` and so by Setup: one for every two
+  processor threads, 8 at most, fewer where memory is short (2.5 GB each when
+  upscaled). `--jobs N`, on those two and on `tools/assets.py`, says how
+  many. And fitting a table's pictures to its palette takes a few seconds where
+  it took 8 to 20. The files built are the same, but for a few pixels of a ball
+  or a plunger in some HD tables, a shade different.
 - **Screenshots are PNG**, not BMP: PrtSc (`screenshots/epic-NNN.png`),
   `--shot`, `--shot-at` and the files beside it, and the settings tool's
   `--shot`. Lossless, and several times smaller, so what the HD and 3D builds

@@ -7,6 +7,7 @@ hd_tables.py - each table's page at four times its size, for --hd.
     python3 tools/hd_tables.py --scaler xbr 9
     python3 tools/hd_tables.py --out DIR 9  # there, not work/hd/
     python3 tools/hd_tables.py --animated 8 # a table it would leave out (below)
+    python3 tools/hd_tables.py --jobs 1     # one table at a time (several: below)
 
 Writes work/hd/tableN.hd, which the game shows with --hd (src/hd.c; one in
 the save folder's hd/ it takes first: copy them to a cabinet that way), and
@@ -70,16 +71,26 @@ Real-ESRGAN needs a Python with torch and spandrel, and the model:
 (about 250 MB to download, 1.1 GB installed; BSD 3-Clause, Xintao Wang.) It
 runs on the CPU, some three seconds a page. The model is checked by its
 SHA-256, and loaded as weights only: nothing in the file is run.
+
+Several tables are built side by side, a process each: one for every two
+processors, 8 at most, and fewer where the memory is short (2.5 GB a table
+with Real-ESRGAN). --jobs N says how many. A few pixels of a ball or a plunger
+can come out a shade different, as they do from one processor to another.
 """
 import collections
+import ctypes
 import hashlib
 import itertools
 import os
 import shutil
+import signal
 import struct
 import subprocess
 import sys
+import tempfile
+import time
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 from PIL import Image
@@ -92,6 +103,7 @@ ROOT = conformance.ROOT
 OUT = os.path.join(ROOT, 'work', 'hd')
 N = 4                                   # the scale
 STEPS = 8                               # a mix's weight, in these
+ROWS = 32                               # entries() shares a page among its threads in strips of this many rows
 MODEL = os.path.join(OUT, 'RealESRGAN_x4plus_anime_6B.pth')
 MODEL_SHA256 = 'f872d837d3c90ed2e05227bed711af5671a6fd1c9f7d7e91c911a61f155e99da'
 
@@ -529,40 +541,84 @@ def scaled(n, rgb, scaler, tmp, more=()):
 
 # ---- an HD picture as palette entries ------------------------------------------------
 
+def cpus():
+    """the CPUs this process may run on"""
+    return len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else os.cpu_count() or 1
+
+
+def threads():
+    """how many this process may use: its share when several build side by side"""
+    share = os.environ.get('OMP_NUM_THREADS', '').split(',')[0]         # torch goes by it too
+    return int(share) if share.isdigit() and int(share) else cpus()
+
+
 def entries(page, pal, hd):
     """Each HD pixel as two palette entries and a weight (0 to STEPS, of the
     second): the nearest to the scaler's colour that two of the nine entries
     round its own pixel can mix. -> a, b, weight, each HD-sized uint8"""
     h, w = page.shape
-    pad = np.pad(page, 1, mode='edge')
-    nb = np.stack([np.repeat(np.repeat(pad[dy:dy + h, dx:dx + w], N, 0), N, 1) for dy in range(3) for dx in range(3)])
-    col = pal[nb].astype(np.float32)
-    t = hd.astype(np.float32)
-    d = ((col - t) ** 2).sum(-1)
+    assert hd.shape == (h * N, w * N, 3)
+    pad = np.pad(page, 1, mode='edge')                  # so that a strip has the rows next to it
+
+    def strip(y):
+        end = min(y + ROWS, h)
+        return strip_entries(pad[y:end + 2], pal, hd[y * N:end * N])
+
+    with ThreadPoolExecutor(min(8, threads())) as pool:                 # numpy lets go of Python's lock
+        strips = list(pool.map(strip, range(0, h, ROWS)))
+    return tuple(np.concatenate(x) for x in zip(*strips))
+
+
+def strip_entries(pad, pal, hd):
+    """entries() of some rows of a page: `pad` is those rows with a pixel of
+    the page round them"""
+    h, w = pad.shape[0] - 2, pad.shape[1] - 2
+    # by page pixel: the nine entries round it, their colours, and its N x N HD pixels
+    near = np.stack([pad[dy:dy + h, dx:dx + w].ravel() for dy in range(3) for dx in range(3)])
+    col = pal[near].astype(np.float32)
+    rgb = (pal[near].astype(np.int32) * (65536, 256, 1)).sum(-1)        # one number for each colour
+    t = hd.reshape(h, N, w, N, 3).swapaxes(1, 2).reshape(h * w, N * N, 3).astype(np.float32)
+    d = np.stack([((c[:, None] - t) ** 2).sum(-1) for c in col])
     d[4] -= 1                                           # its own pixel, when it is as near
-    k = d.argmin(0)[None]
-    best = np.take_along_axis(d, k, 0)[0]
-    a = np.take_along_axis(nb, k, 0)[0]
+    k = d.argmin(0)
+    best = np.take_along_axis(d, k[None], 0)[0]
+    a = near[k, np.arange(h * w)[:, None]]
     b = a.copy()
     wt = np.zeros(a.shape, np.uint8)
+    # A pair of one colour never wins, nor a pair whose colours an earlier pair
+    # had. The others are worked out, each for the page pixels that have it
+    first = [(rgb[:i] != rgb[i]).all(0) for i in range(9)]
     for i, j in itertools.combinations(range(9), 2):
-        v = col[j] - col[i]
-        vv = (v * v).sum(-1)
-        q = np.round((((t - col[i]) * v).sum(-1) / np.maximum(vv, 1)).clip(0, 1) * STEPS)
-        dd = ((col[i] + v * (q / STEPS)[..., None] - t) ** 2).sum(-1)
-        m = (vv > 0) & (q > 0) & (q < STEPS) & (dd < best - 0.5)
-        best[m] = dd[m]
-        a[m], b[m], wt[m] = nb[i][m], nb[j][m], q[m].astype(np.uint8)
+        px = np.flatnonzero(first[i] & (rgb[i] != rgb[j]) & (rgb[i + 1:j] != rgb[j]).all(0))
+        c = col[i, px][:, None]
+        v = col[j, px][:, None] - c
+        u = t[px]
+        q = np.round((((u - c) * v).sum(-1) / (v * v).sum(-1)).clip(0, 1) * STEPS)
+        dd = ((c + v * (q / STEPS)[..., None] - u) ** 2).sum(-1)
+        was = best[px]
+        m = (q > 0) & (q < STEPS) & (dd < was - 0.5)
+        best[px] = np.where(m, dd, was)
+        a[px] = np.where(m, near[i, px][:, None], a[px])
+        b[px] = np.where(m, near[j, px][:, None], b[px])
+        wt[px] = np.where(m, q.astype(np.uint8), wt[px])
     swap = a > b                                        # one way to write each mix
     a, b = np.where(swap, b, a), np.where(swap, a, b)
     wt = np.where(swap, STEPS - wt, wt).astype(np.uint8)
-    return a, b, wt
+    return tuple(x.reshape(h, w, N, N).swapaxes(1, 2).reshape(h * N, w * N) for x in (a, b, wt))
 
 
 def shown(a, b, wt, pal):
     """as the game shows it (src/hd.c)"""
     p = pal.astype(np.uint32)
     return ((p[a] * (STEPS - wt[..., None]) + p[b] * wt[..., None] + STEPS // 2) // STEPS).astype(np.uint8)
+
+
+def write_whole(path, data):
+    """by way of a file beside it: a build stopped half way leaves nothing that
+    passes for built"""
+    with open(path + '.part', 'wb') as f:
+        f.write(data)
+    os.replace(path + '.part', path)
 
 
 def build(n, scaler, out, animated):
@@ -672,8 +728,7 @@ def build(n, scaler, out, animated):
         raw += struct.pack('<2H', ball.shape[1], ball.shape[0]) + ball.tobytes() + codes[at:at + area].tobytes() + ball_alpha.tobytes()
         at += area
     assert at == len(codes)
-    with open(path, 'wb') as f:
-        f.write(b'EPHD' + struct.pack('<II', 4, len(raw)) + zlib.compress(raw, 6))
+    write_whole(path, b'EPHD' + struct.pack('<II', 4, len(raw)) + zlib.compress(raw, 6))
     if pl:                                              # to look at: at rest, the game's full pull, a cabinet's
         x, y, back, at_rest, solid, most, full = pl
         under, top = shown(*extra[0], pal).astype(np.float32), shown(*extra[1], pal).astype(np.float32)
@@ -700,9 +755,142 @@ def build(n, scaler, out, animated):
           f'{len(table)} mixes, {scaler})')
 
 
+# ---- several tables at once --------------------------------------------------------
+
+UPSCALED_GB, PLAIN_GB = 2.5, 0.5        # what building a table takes of memory, with Real-ESRGAN and without
+
+
+def group_room():
+    """the bytes a container's or a service's memory limit leaves (Linux,
+    cgroup v2), or None where there is no such limit"""
+    try:
+        with open('/proc/self/cgroup') as f:
+            here = next(line.strip()[3:] for line in f if line.startswith('0::'))
+    except (OSError, StopIteration):
+        return None
+    room, group = None, '/sys/fs/cgroup' + here
+    while group.startswith('/sys/fs/cgroup'):           # a limit may sit on any group above
+        try:
+            with open(f'{group}/memory.max') as f:
+                limit = f.read().strip()
+            if limit != 'max':
+                with open(f'{group}/memory.current') as f, open(f'{group}/memory.stat') as stat:
+                    cache = int(dict(line.split() for line in stat)['inactive_file'])    # gives way when asked
+                    left = int(limit) - int(f.read()) + cache
+                room = left if room is None else min(room, left)
+        except (OSError, ValueError, KeyError):
+            pass
+        group = os.path.dirname(group)
+    return room
+
+
+def free_memory():
+    """bytes free to use, or None where it cannot be told"""
+    try:
+        if os.name == 'nt':
+            class Status(ctypes.Structure):
+                _fields_ = [('size', ctypes.c_uint32), ('load', ctypes.c_uint32)] + [(k, ctypes.c_uint64) for k in (
+                    'total', 'free', 'page_total', 'page_free', 'virtual_total', 'virtual_free', 'extended')]
+            status = Status(size=ctypes.sizeof(Status))
+            return status.free if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)) else None
+        if sys.platform == 'darwin':                    # no simple count of what is free: half of what there is
+            return os.sysconf('SC_PHYS_PAGES') * os.sysconf('SC_PAGE_SIZE') // 2
+        with open('/proc/meminfo') as f:
+            free = next(int(line.split()[1]) * 1024 for line in f if line.startswith('MemAvailable:'))
+        room = group_room()                             # /proc/meminfo knows nothing of it
+        return free if room is None else min(free, room)
+    except (OSError, ValueError, AttributeError, StopIteration):
+        return None
+
+
+def processors():
+    """what a build may use of the CPUs: all it may run on, or what was said"""
+    return min(cpus(), threads())
+
+
+def jobs_for(tables, each, processors, free):
+    """How many tables to build side by side: one for every two processors, 8
+    at most, and no more than the free memory holds at `each` GB a table, 1 GB
+    left over. (The measured best with 4, 8, 16 and 32 threads.)"""
+    room = 2 if free is None else int((free / 2 ** 30 - 1) / each)
+    return max(1, min(tables, 8, processors // 2, room))
+
+
+def clock(seconds):
+    s = int(seconds + 0.5)
+    return f'{s // 60} min {s % 60:02d} s' if s >= 60 else f'{s} s'
+
+
+def build_tables(command, tables, jobs):
+    """`command` with each table's number after it, a process a table, `jobs`
+    at a time. Side by side, each has its share of the processors, and its
+    lines are printed whole when it is done. After one fails no more are
+    begun, and it ends the program, saying which were not built."""
+    env = dict(os.environ)
+    if jobs > 1:
+        env['OMP_NUM_THREADS'] = str(max(1, processors() // jobs))
+        env['PYTHONIOENCODING'] = 'utf-8'               # into a file, Windows would take its code page
+        env['PYTHONUNBUFFERED'] = '1'                   # or its errors would come before what led to them
+        print(f'{len(tables)} tables, {jobs} at once', flush=True)
+    waiting, running, failed, took = list(tables), {}, [], []
+
+    def left():
+        rounds = -(-(len(tables) - len(took)) // jobs)
+        return f', about {clock(sum(took) / len(took) * rounds)} left' if took and rounds else ''
+
+    def how(code):
+        if code >= 0:
+            return 'FAILED'
+        why = ': out of memory?' + (' Try --jobs 1' if jobs > 1 else '') if code == -9 else ''
+        return f'FAILED, killed by signal {-code}{why}'
+
+    def stop(number, frame):
+        sys.exit(128 + number)
+    # ended from outside, or its terminal closed: the children go too (unless it was to ignore that)
+    caught = [s for s in (getattr(signal, k, None) for k in ('SIGTERM', 'SIGHUP')) if s and signal.getsignal(s) == signal.SIG_DFL]
+    for s in caught:
+        signal.signal(s, stop)
+    try:
+        while running or (waiting and not failed):
+            while waiting and not failed and len(running) < jobs:
+                n = waiting.pop(0)
+                if jobs == 1:
+                    print(f'[{len(took) + 1}/{len(tables)}] table {n}{left()}', flush=True)
+                log = tempfile.TemporaryFile() if jobs > 1 else None
+                child = subprocess.Popen(command + [str(n)], env=env, stdout=log, stderr=log)
+                running[n] = child, log, time.monotonic()
+            time.sleep(0.1)
+            for n, (child, log, since) in list(running.items()):
+                if child.poll() is None:
+                    continue
+                del running[n]
+                took.append(time.monotonic() - since)
+                if child.returncode:
+                    failed.append(n)
+                if log:
+                    log.seek(0)
+                    text = log.read().decode('utf-8', 'replace').replace('\r\n', '\n')
+                    coding = sys.stdout.encoding or 'utf-8'         # which may not hold every letter of a path
+                    print(f'[{len(took)}/{len(tables)}] table {n} {how(child.returncode) if child.returncode else "done" + left()}')
+                    print(text.encode(coding, 'replace').decode(coding), end='', flush=True)
+                    log.close()
+                elif child.returncode:
+                    print(f'table {n} {how(child.returncode)}', flush=True)
+    finally:
+        for child, _, _ in running.values():            # Ctrl+C, or an error here
+            child.terminate()
+        for child, _, _ in running.values():
+            child.wait()
+        for s in caught:
+            signal.signal(s, signal.SIG_DFL)
+    if failed:
+        rest = f'; not begun: {", ".join(map(str, waiting))}' if waiting else ''
+        sys.exit(f'not built: table {", ".join(map(str, sorted(failed)))} (above){rest}')
+
+
 def main():
     args = sys.argv[1:]
-    opt = {'--scaler': 'realesrgan', '--out': OUT}
+    opt = {'--scaler': 'realesrgan', '--out': OUT, '--jobs': None}
     for o in opt:
         if o in args:
             i = args.index(o)
@@ -712,13 +900,21 @@ def main():
     animated = '--animated' in args
     if animated:
         args.remove('--animated')
-    if scaler not in ('realesrgan', 'xbr', 'nearest') or not out or any(not a.isdigit() or not 1 <= int(a) <= 13 for a in args):
+    jobs = opt['--jobs']
+    if (scaler not in ('realesrgan', 'xbr', 'nearest') or not out or any(not a.isdigit() or not 1 <= int(a) <= 13 for a in args)
+            or jobs is not None and (not jobs.isdigit() or not int(jobs))):
         sys.exit(__doc__.strip().split('\n\n')[1])
     if not os.path.exists(conformance.EXE):
         sys.exit(f'no build at {conformance.EXE}: build first (README)')
     os.makedirs(out, exist_ok=True)
-    for n in [int(a) for a in args] or range(1, 14):
-        build(n, scaler, out, animated)
+    tables = list(dict.fromkeys(int(a) for a in args)) or list(range(1, 14))   # each once: two at once would share files
+    if len(tables) == 1:
+        build(tables[0], scaler, out, animated)
+        return 0
+    jobs = min(int(jobs), len(tables)) if jobs else jobs_for(
+        len(tables), UPSCALED_GB if scaler == 'realesrgan' else PLAIN_GB, processors(), free_memory())
+    command = [sys.executable, os.path.abspath(__file__), '--scaler', scaler, '--out', out] + ['--animated'] * animated
+    build_tables(command, tables, jobs)
     return 0
 
 

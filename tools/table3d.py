@@ -4,6 +4,8 @@ table3d.py - a table as a 3D scene, for --3d.
 
     python3 tools/table3d.py                      # all 13: work/3d/tableN.e3d, in the page's own pixels
     python3 tools/table3d.py --scaler realesrgan 1     # work/3d/table1-hd.e3d, what --3d shows with --hd
+    python3 tools/table3d.py --jobs 1             # one table at a time: several are built side by side
+                                                  # (as many as tools/hd_tables.py would, which says how many)
 
 Built here, from your copy of the game, once; nothing of it is in the
 repository (work/ is ignored). What it is made from:
@@ -22,6 +24,7 @@ x, y). Lengths are page pixels; x right, y down the page, z up. The file is
 described at the top of src/scene3d.c. work/3d/tableN-read.png shows what was
 read as what.
 """
+import io
 import json
 import os
 import struct
@@ -284,7 +287,7 @@ def bared(n, tmp, spec, base, lit, rect, plastic):
     cache = os.path.join(tmp, 'raised.npz')
     if not os.path.exists(cache):
         found = hd_tables.flippers(n, tmp, base, lit, rect)
-        np.savez(cache, **{f'{k}{i}': v for i, (x, y, _, pics) in enumerate(found) for k, v in (('at', (x, y)), ('pics', np.stack(pics)))})
+        keep(cache, **{f'{k}{i}': v for i, (x, y, _, pics) in enumerate(found) for k, v in (('at', (x, y)), ('pics', np.stack(pics)))})
     c = np.load(cache)
     found = [(c[f'at{i}'], c[f'pics{i}']) for i in range(len(c.files) // 2)]
 
@@ -1569,6 +1572,13 @@ def mixed(page, pal, n, scaler, tmp):
     return np.stack([a, b, wt, np.zeros_like(a)], -1)
 
 
+def keep(path, **arrays):
+    """np.savez, whole or not at all: a half-written cache would be read again and again"""
+    data = io.BytesIO()
+    np.savez(data, **arrays)
+    hd_tables.write_whole(path, data.getvalue())
+
+
 def write(path, n, S, spec, pages, layers, ao, rect, shape, paths):
     h, w = pages[0].shape
     raw = struct.pack('<10H', n, w, h, S, len(rect), len(shape), len(spec['flippers']), len(spec['balls']), len(paths), 0)
@@ -1589,8 +1599,7 @@ def write(path, n, S, spec, pages, layers, ao, rect, shape, paths):
         v, nn, t, f = x.arrays()
         raw += struct.pack('<6B2x3f2I', x.part, x.layer, x.entry, x.lamp, x.when, x.shine, x.rough, x.metal, x.coat, len(v), len(f))
         raw += np.concatenate([v, nn, t], 1).astype('<f4').tobytes() + f.astype('<u4').tobytes()
-    with open(path, 'wb') as f:
-        f.write(b'EP3D' + struct.pack('<III', 1, len(raw), zlib.adler32(raw)) + zlib.compress(raw, 6))
+    hd_tables.write_whole(path, b'EP3D' + struct.pack('<III', 1, len(raw), zlib.adler32(raw)) + zlib.compress(raw, 6))
 
 
 def as_drawn(m, spec, floor, pages):
@@ -1644,7 +1653,7 @@ def build(n, scaler, OUT=OUT):
         pages, rect, pal = (c['base'], c['lit']), c['rects'], c['pal']
     else:
         base, lit, rect, pal, _ = hd_tables.references(n, tmp)
-        np.savez(cache, base=base, lit=lit, rects=rect, pal=pal)
+        keep(cache, base=base, lit=lit, rects=rect, pal=pal)
         pages = (base, lit)
     for c in spec.get('comes', []):                     # 'comes': a bumper the game draws only once it is earned
         x, y, rw, rh = rect[c['lamp']]                  # its lamp's two pictures here: drawn and at rest, and
@@ -1788,20 +1797,29 @@ def build(n, scaler, OUT=OUT):
 
 def main():
     args = sys.argv[1:]
-    opt = {'--scaler': 'nearest', '--out': OUT}
+    opt = {'--scaler': 'nearest', '--out': OUT, '--jobs': None}
     for o in opt:
         if o in args:
             i = args.index(o)
             opt[o] = args[i + 1] if i + 1 < len(args) else ''
             del args[i:i + 2]
     args = args or [str(n) for n in range(1, 14)]
-    if opt['--scaler'] not in ('nearest', 'xbr', 'realesrgan') or not opt['--out'] or any(not a.isdigit() for a in args):
+    jobs = opt['--jobs']
+    if (opt['--scaler'] not in ('nearest', 'xbr', 'realesrgan') or not opt['--out'] or any(not a.isdigit() for a in args)
+            or jobs is not None and (not jobs.isdigit() or not int(jobs))):
         sys.exit(__doc__.strip().split('\n\n')[1])
     if not os.path.exists(conformance.EXE):
         sys.exit(f'no build at {conformance.EXE}: build first (README)')
     os.makedirs(opt['--out'], exist_ok=True)
-    for a in args:
-        build(int(a), opt['--scaler'], opt['--out'])
+    tables = list(dict.fromkeys(int(a) for a in args))  # each once: two at once would share files
+    if len(tables) == 1:
+        build(tables[0], opt['--scaler'], opt['--out'])
+        return
+    jobs = min(int(jobs), len(tables)) if jobs else hd_tables.jobs_for(
+        len(tables), hd_tables.UPSCALED_GB if opt['--scaler'] == 'realesrgan' else hd_tables.PLAIN_GB,
+        hd_tables.processors(), hd_tables.free_memory())
+    command = [sys.executable, os.path.abspath(__file__), '--scaler', opt['--scaler'], '--out', opt['--out']]
+    hd_tables.build_tables(command, tables, jobs)
 
 
 if __name__ == '__main__':
