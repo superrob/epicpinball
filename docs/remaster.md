@@ -241,6 +241,14 @@ work/hd/venv/bin/python tools/hd_tables.py     # once: work/hd/table1.hd .. tabl
 ./epicpinball.sh --cabinet --hd                # or: --whole-table --hd
 ```
 
+On Linux (x86-64) Real-ESRGAN runs on the graphics card, through its authors'
+Vulkan program, which Setup fetches into `work/hd/ncnn/` (47 MB; by hand,
+`python3 tools/gpu_upscale.py`). The builder reads every table's pictures from
+the game first, upscales them all in one run and builds the tables from them,
+and needs no PyTorch then. Where there is no such card, the program does not
+work on it or is slower than the CPU, the CPU does it with PyTorch, as `--cpu`
+makes it. The two give pictures that differ very slightly.
+
 `--hd` (or `hd=1` under `[modes]`) shows a table's page at four times its
 size, 1280 pixels across, in `--cabinet`'s playfield and in the whole table
 (F7). It is off unless asked for, and it needs the HD pages built first, on

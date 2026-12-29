@@ -7,15 +7,19 @@ Setup.cmd run this once the game is built.
     python3 tools/assets.py             # ask about what is not built yet
     python3 tools/assets.py --hd --3d --backbox   # build those without asking
     python3 tools/assets.py --jobs 1            # HD and 3D tables one at a time, not side by side
+    python3 tools/assets.py --cpu               # upscale on the CPU, not the graphics card
 
 What it builds, it builds from your copy, into work/ (docs/remaster.md, "HD
 tables" and "The backbox"; docs/3d.md). The Python packages it needs go into
-work/hd/venv, and Real-ESRGAN's model into work/hd/: nothing is installed
-outside this folder. The backbox art also needs librsvg's rsvg-convert, which
+work/hd/venv. Upscaling is done on the graphics card where it can be (Linux;
+Real-ESRGAN's Vulkan program, 47 MB, into work/hd/ncnn/: tools/gpu_upscale.py),
+else on the CPU, with PyTorch in the venv and the model in work/hd/. Nothing is
+installed outside this folder. The backbox art also needs librsvg's rsvg-convert, which
 it does not install: without it, it says how to.
 With no terminal to ask at, it builds nothing.
 """
 import hashlib
+import http.client
 import os
 import re
 import shutil
@@ -23,10 +27,12 @@ import subprocess
 import sys
 import time
 import urllib.request
+import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
 import conformance  # noqa: E402  (where the built game is)
+import gpu_upscale  # noqa: E402
 
 HD = os.path.join(ROOT, 'work', 'hd')
 SCENES = os.path.join(ROOT, 'work', '3d')
@@ -86,10 +92,17 @@ def model_sha():
     return re.search(r"MODEL_SHA256 = '([0-9a-f]{64})'", text).group(1)
 
 
+class Failed(RuntimeError):
+    def __init__(self, text, code):
+        super().__init__(text)
+        self.code = code
+
+
 def run(*cmd):
     env = dict(os.environ, PYTHONWARNINGS='ignore::DeprecationWarning')     # they bury how far it is
-    if subprocess.run(list(cmd), cwd=ROOT, env=env).returncode:
-        raise RuntimeError(f'{" ".join(os.path.basename(c) for c in cmd[:3])} failed (above)')
+    code = subprocess.run(list(cmd), cwd=ROOT, env=env).returncode
+    if code:
+        raise Failed(f'{" ".join(os.path.basename(c) for c in cmd[:3])} failed (above)', code)
 
 
 def say(text):
@@ -121,8 +134,8 @@ def at_once(what, tables, *cmd):
     started = time.monotonic()
     try:
         run(*cmd, *map(str, tables))
-    except RuntimeError:                    # the tool has said which table; run() would name the first
-        raise RuntimeError(f'{what} (above)') from None
+    except Failed as e:                     # the tool has said which table; run() would name the first
+        raise Failed(f'{what} (above)', e.code) from None
     say(f'{what}: done in {clock(time.monotonic() - started)}')
 
 
@@ -170,6 +183,41 @@ def tools(upscale, cairo=False):
             f.write(data)
 
 
+def card():
+    """True where the graphics card can do the upscaling; its program is
+    fetched first. Where it cannot, or cannot be fetched, says why."""
+    if not gpu_upscale.release():
+        return False
+    try:
+        if not gpu_upscale.installed():
+            say("  downloading Real-ESRGAN's Vulkan program, for the graphics card")
+            gpu_upscale.install(download)
+    except (OSError, http.client.HTTPException, gpu_upscale.Failed, zipfile.BadZipFile, KeyError) as e:
+        say(f'  not got: {e}. Upscaling on the CPU.')
+        return False
+    say('  trying the graphics card')
+    return run_quietly(PYTHON, 'tools/gpu_upscale.py', '--probe')
+
+
+def run_quietly(*cmd):
+    """whether it worked; what it says on failing is passed on"""
+    done = subprocess.run(list(cmd), cwd=ROOT, capture_output=True, text=True, errors='replace')
+    if done.returncode:
+        say('  ' + (done.stderr.strip().splitlines() or ['it did not work'])[-1])
+    return not done.returncode
+
+
+def download_size():
+    """what upscaling would fetch, for the question, as a sentence or ''"""
+    if gpu_upscale.release():
+        if gpu_upscale.installed():
+            return ''
+        if has('torch'):
+            return ' It downloads about 50 MB.'
+        return ' It downloads about 75 MB; about 300 MB (1.1 GB on disk) where the graphics card cannot do the upscaling.'
+    return '' if has('torch') else ' It downloads about 250 MB (1.1 GB on disk).'
+
+
 def ask(question):
     try:
         return input(f'{question} [y/N] ').strip().lower() in ('y', 'yes')
@@ -186,6 +234,8 @@ def main():
         jobs, args = args[i:i + 2], args[:i] + args[i + 2:]
         if len(jobs) != 2 or not jobs[1].isdigit() or not int(jobs[1]):
             sys.exit(__doc__.strip())
+    cpu = '--cpu' in args
+    args = [a for a in args if a != '--cpu']
     if any(a not in ('--hd', '--3d', '--backbox') for a in args):
         sys.exit(__doc__.strip())
     if not os.path.exists(conformance.EXE) or not os.path.exists(os.path.join(ROOT, 'original', 'EP1.EXE')):
@@ -205,8 +255,7 @@ def main():
             return 0
         print()
         if hd:
-            size = '' if has('torch') else ' It downloads about 250 MB (1.1 GB on disk).'
-            want_hd = ask(f'Build the HD tables (--hd)?{size} It takes some minutes.')
+            want_hd = ask(f'Build the HD tables (--hd)?{download_size()} It takes some minutes.')
         if scenes:
             upscaled = ' Also in the upscaled art, for --3d --hd.' if want_hd or not hd else ''
             want_3d = ask(f'Build the 3D tables (--3d), {len(scenes)} of them?{upscaled} It takes a while: upscaled ones can be minutes a table.')
@@ -220,13 +269,37 @@ def main():
 
     upscale_3d = want_3d and (want_hd or not hd_wanting())     # --3d --hd's art goes with --hd
     try:
-        tools(want_hd or upscale_3d, want_backbox)
+        upscale = bool(want_hd and hd_wanting() or upscale_3d and scenes_wanting(True))
+        tools(False, want_backbox)
+        cpu = cpu or (upscale and not card())
+        if upscale and cpu:
+            tools(True)
+
+        def upscaled(what, wanting, *cmd):
+            """at_once() for a builder that upscales: on the CPU after all if the card fails and there
+            was nothing installed for that"""
+            nonlocal cpu
+            try:
+                at_once(what, wanting(), *cmd, *(['--cpu'] if cpu else []), *jobs)
+            except Failed as e:
+                if cpu or e.code != 3:              # hd_tables.CARD_FAILED (it cannot be imported without numpy)
+                    raise
+                tools(True)
+                cpu = True
+                at_once(what, wanting(), *cmd, '--cpu', *jobs)
+
         if want_hd and hd_wanting():
-            at_once('HD tables', hd_wanting(), PYTHON, 'tools/hd_tables.py', *jobs)
-        if want_3d and scenes_wanting(False):
-            at_once('3D tables', scenes_wanting(False), PYTHON, 'tools/table3d.py', *jobs)
-        if upscale_3d and scenes_wanting(True):
-            at_once('3D tables, upscaled', scenes_wanting(True), PYTHON, 'tools/table3d.py', '--scaler', 'realesrgan', *jobs)
+            upscaled('HD tables', hd_wanting, PYTHON, 'tools/hd_tables.py')
+        own = scenes_wanting(False) if want_3d else []
+        up = scenes_wanting(True) if upscale_3d else []
+        both = [n for n in own if n in up]              # those wanting both: one build makes the two
+        if both:
+            upscaled('3D tables, in their own pixels and upscaled', lambda: both, PYTHON, 'tools/table3d.py', '--both')
+        if [n for n in own if n not in both]:
+            at_once('3D tables', [n for n in own if n not in both], PYTHON, 'tools/table3d.py', *jobs)
+        if [n for n in up if n not in both]:
+            upscaled('3D tables, upscaled', lambda: [n for n in up if n not in both], PYTHON, 'tools/table3d.py',
+                     '--scaler', 'realesrgan')
         if want_backbox and backbox_wanting():
             each('Backbox art', backbox_wanting(), PYTHON, 'tools/backbox_art.py')
     except (RuntimeError, OSError) as e:

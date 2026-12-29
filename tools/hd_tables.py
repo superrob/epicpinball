@@ -8,6 +8,7 @@ hd_tables.py - each table's page at four times its size, for --hd.
     python3 tools/hd_tables.py --out DIR 9  # there, not work/hd/
     python3 tools/hd_tables.py --animated 8 # a table it would leave out (below)
     python3 tools/hd_tables.py --jobs 1     # one table at a time (several: below)
+    python3 tools/hd_tables.py --cpu        # Real-ESRGAN on the CPU (below)
 
 Writes work/hd/tableN.hd, which the game shows with --hd (src/hd.c; one in
 the save folder's hd/ it takes first: copy them to a cabinet that way), and
@@ -57,7 +58,11 @@ second, and each change would redraw and upload the whole HD page (3 to
 20 ms, measured). Such a table shows the game's own picture; --animated
 builds its page all the same.
 
-Real-ESRGAN needs a Python with torch and spandrel, and the model:
+Real-ESRGAN runs on the graphics card where tools/gpu_upscale.py's program is
+there and works (Linux): the builders then need only numpy and Pillow. All the
+tables' pictures are read first, upscaled in one run, and the tables built from
+them. Where the card fails, or with --cpu, it runs on the CPU, which needs a
+Python with torch and spandrel, and the model:
 
     python3 -m venv work/hd/venv
     work/hd/venv/bin/pip install --index-url https://download.pytorch.org/whl/cpu \\
@@ -68,20 +73,24 @@ Real-ESRGAN needs a Python with torch and spandrel, and the model:
 
 (On macOS, leave out the two index options: pip's own torch is the one.)
 
-(about 250 MB to download, 1.1 GB installed; BSD 3-Clause, Xintao Wang.) It
-runs on the CPU, some three seconds a page. The model is checked by its
+(about 250 MB to download, 1.1 GB installed; BSD 3-Clause, Xintao Wang.) On
+the CPU it takes some three seconds a page. The model is checked by its
 SHA-256, and loaded as weights only: nothing in the file is run.
 
 Several tables are built side by side, a process each: one for every two
-processors, 8 at most, and fewer where the memory is short (2.5 GB a table
-with Real-ESRGAN). --jobs N says how many. A few pixels of a ball or a plunger
-can come out a shade different, as they do from one processor to another.
+processors, 8 at most (16 with the card upscaling), and fewer where the memory
+is short (3 GB a table with Real-ESRGAN on the CPU). --jobs N says how many.
+On the CPU a few pixels of a ball or a plunger can come out a shade different,
+as they do from one processor to another.
 """
 import collections
+import contextlib
 import ctypes
 import hashlib
+import importlib.util
 import itertools
 import os
+import pickle
 import shutil
 import signal
 import struct
@@ -98,6 +107,7 @@ from PIL import Image
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import conformance
 import feedback_map
+import gpu_upscale
 
 ROOT = conformance.ROOT
 OUT = os.path.join(ROOT, 'work', 'hd')
@@ -130,6 +140,39 @@ GENTLE = {
 # the springs of 7, 11 and 12 it reads well.)
 GENTLE_PLUNGER = {1, 2, 3, 4, 9, 10, 13}
 SHOWS = 3                               # rows of a plunger left in its window with a cabinet's pulled right back
+
+
+# ---- upscaling on the graphics card ------------------------------------------------
+
+# With the card a build is run twice: once to read the game's pictures and write down
+# every one Real-ESRGAN is to be given ('collect'), and, when the card has upscaled
+# them all in one go, again to build from them ('use'). This says which, and where.
+UPSCALE = 'EPIC_UPSCALE'
+
+
+def session():
+    """-> ('collect' or 'use', the folder of the two passes), or (None, None)"""
+    mode, _, where = os.environ.get(UPSCALE, '').partition(':')
+    return (mode, where) if mode else (None, None)
+
+
+def collecting():
+    """in the first pass: nothing built is to be written"""
+    return session()[0] == 'collect'
+
+
+def kept(name, make):
+    """make(), or in the second pass what the first one got from it: the game is run for it once"""
+    where = session()[1]
+    if not where:
+        return make()
+    path = os.path.join(where, name + '.pickle')
+    if os.path.exists(path):                            # ours, written a moment ago
+        with open(path, 'rb') as f:
+            return pickle.load(f)
+    value = make()
+    write_whole(path, pickle.dumps(value))
+    return value
 
 
 # ---- the table's own pictures ------------------------------------------------------
@@ -482,6 +525,14 @@ _model = None
 
 def realesrgan(rgb):
     global _model
+    mode, where = session()
+    if mode == 'collect':
+        gpu_upscale.put(where, rgb)
+        return nearest(rgb)                             # its size, to go on with: nothing made of it is kept
+    if mode == 'use':
+        made = gpu_upscale.take(where, rgb)
+        if made is not None:                            # else the card failed: on the CPU after all
+            return made
     if _model is None:
         try:
             import torch
@@ -520,6 +571,8 @@ def nearest(rgb):
 
 def scaled_part(rgb, scaler, tmp):
     """a part of a page: the scaler alone"""
+    if collecting():
+        return realesrgan(rgb) if scaler == 'realesrgan' else nearest(rgb)
     return nearest(rgb) if scaler == 'nearest' else xbr(rgb, tmp) if scaler == 'xbr' else realesrgan(rgb)
 
 
@@ -527,6 +580,8 @@ def scaled(n, rgb, scaler, tmp, more=()):
     """a page: the scaler, and xBR's picture in the table's GENTLE rectangles and in `more`"""
     if scaler == 'nearest':
         return nearest(rgb)
+    if collecting():
+        return realesrgan(rgb)
     soft = xbr(rgb, tmp)
     if scaler == 'xbr':
         if soft is None:
@@ -556,6 +611,8 @@ def entries(page, pal, hd):
     """Each HD pixel as two palette entries and a weight (0 to STEPS, of the
     second): the nearest to the scaler's colour that two of the nine entries
     round its own pixel can mix. -> a, b, weight, each HD-sized uint8"""
+    if collecting():                                    # of the placeholder: not worth the working out
+        return tuple(np.zeros(hd.shape[:2], np.uint8) for _ in range(3))
     h, w = page.shape
     assert hd.shape == (h * N, w * N, 3)
     pad = np.pad(page, 1, mode='edge')                  # so that a strip has the rows next to it
@@ -624,16 +681,18 @@ def write_whole(path, data):
 def build(n, scaler, out, animated):
     tmp = os.path.join(out, f'make{n}')
     os.makedirs(tmp, exist_ok=True)
-    base, lit, rects, pal, moving = references(n, tmp)
+    base, lit, rects, pal, moving = kept(f'references{n}', lambda: references(n, tmp))
     path = os.path.join(out, f'table{n}.hd')
     if moving > 0.25 and not animated:
+        if collecting():
+            return
         if os.path.exists(path):
             os.remove(path)
         print(f'table {n}: left out. {moving * 100:.0f}% of its page is in palette entries the table keeps changing, and an HD '
               f'page would be redrawn whole each time: the game\'s own picture (--animated builds it all the same)')
         return
     h, w = base.shape
-    ball, pl, lane = plunger(n, tmp, base, lit, rects)
+    ball, pl, lane = kept(f'plunger{n}', lambda: plunger(n, tmp, base, lit, rects))
     if lane:                                            # the table's own page has a ball waiting: the pages without it
         x, y, pixels, which = lane
         base, lit = base.copy(), lit.copy()
@@ -652,7 +711,7 @@ def build(n, scaler, out, animated):
     mixes[1] = tuple(np.where(inside, l, o) for l, o in zip(mixes[1], mixes[0]))
     # the flippers on their way: each picture upscaled with the page 32 pixels round it
     PAD = 32
-    parts = flippers(n, tmp, base, lit, rects)
+    parts = kept(f'flippers{n}', lambda: flippers(n, tmp, base, lit, rects))
     part_mixes = []
     for x, y, mask, pictures in parts:
         ph, pw = mask.shape
@@ -696,6 +755,8 @@ def build(n, scaler, out, animated):
         cut = (slice(EDGE * N, -EDGE * N), slice(EDGE * N, -EDGE * N))
         extra.append(entries(near, pal, col[cut]))
         ball_alpha = alpha[cut]
+    if collecting():                                    # the last picture for the card is written down
+        return
     pack = lambda m: (m[0].astype(np.uint32) << 16) | (m[1].astype(np.uint32) << 8) | m[2]
     packed = [pack(m).ravel() for m in mixes + part_mixes + extra]
     table, codes = np.unique(np.concatenate(packed), return_inverse=True)
@@ -757,7 +818,12 @@ def build(n, scaler, out, animated):
 
 # ---- several tables at once --------------------------------------------------------
 
-UPSCALED_GB, PLAIN_GB = 2.5, 0.5        # what building a table takes of memory, with Real-ESRGAN and without
+# What building a table takes of memory: with Real-ESRGAN on the CPU, with the card's pictures, with neither
+UPSCALED_GB, CARD_GB, PLAIN_GB = 3.0, 1.0, 0.5
+CARD_FAILED = 3                         # the exit: the card failed and there is nothing to upscale on the CPU with
+# glibc hands a big picture's memory back to the system when it is freed, and takes it anew for the next: keeping it
+# makes the upscaled builds a tenth to a fifth faster, with the same pictures. A job's peak is up to 1 GB more
+KEEP_MEMORY = {'MALLOC_MMAP_THRESHOLD_': '1000000000', 'MALLOC_TRIM_THRESHOLD_': '1000000000'}
 
 
 def group_room():
@@ -808,12 +874,12 @@ def processors():
     return min(cpus(), threads())
 
 
-def jobs_for(tables, each, processors, free):
-    """How many tables to build side by side: one for every two processors, 8
+def jobs_for(tables, each, processors, free, most=8):
+    """How many tables to build side by side: one for every two processors, `most`
     at most, and no more than the free memory holds at `each` GB a table, 1 GB
     left over. (The measured best with 4, 8, 16 and 32 threads.)"""
     room = 2 if free is None else int((free / 2 ** 30 - 1) / each)
-    return max(1, min(tables, 8, processors // 2, room))
+    return max(1, min(tables, most, processors // 2, room))
 
 
 def clock(seconds):
@@ -821,12 +887,31 @@ def clock(seconds):
     return f'{s // 60} min {s % 60:02d} s' if s >= 60 else f'{s} s'
 
 
-def build_tables(command, tables, jobs):
+@contextlib.contextmanager
+def ended_cleanly():
+    """Ended from outside, or its terminal closed: what was started goes too
+    (unless it was to ignore that)."""
+    def stop(number, frame):
+        sys.exit(128 + number)
+    caught = [s for s in (getattr(signal, k, None) for k in ('SIGTERM', 'SIGHUP')) if s and signal.getsignal(s) == signal.SIG_DFL]
+    for s in caught:
+        signal.signal(s, stop)
+    try:
+        yield
+    finally:
+        for s in caught:
+            signal.signal(s, signal.SIG_DFL)
+
+
+def build_tables(command, tables, jobs, done='done'):
     """`command` with each table's number after it, a process a table, `jobs`
     at a time. Side by side, each has its share of the processors, and its
     lines are printed whole when it is done. After one fails no more are
     begun, and it ends the program, saying which were not built."""
     env = dict(os.environ)
+    if sys.platform == 'linux' and (free_memory() or 0) > (jobs * UPSCALED_GB + 2) * 2 ** 30:     # where there is room
+        for k, v in KEEP_MEMORY.items():
+            env.setdefault(k, v)
     if jobs > 1:
         env['OMP_NUM_THREADS'] = str(max(1, processors() // jobs))
         env['PYTHONIOENCODING'] = 'utf-8'               # into a file, Windows would take its code page
@@ -844,48 +929,112 @@ def build_tables(command, tables, jobs):
         why = ': out of memory?' + (' Try --jobs 1' if jobs > 1 else '') if code == -9 else ''
         return f'FAILED, killed by signal {-code}{why}'
 
-    def stop(number, frame):
-        sys.exit(128 + number)
-    # ended from outside, or its terminal closed: the children go too (unless it was to ignore that)
-    caught = [s for s in (getattr(signal, k, None) for k in ('SIGTERM', 'SIGHUP')) if s and signal.getsignal(s) == signal.SIG_DFL]
-    for s in caught:
-        signal.signal(s, stop)
-    try:
-        while running or (waiting and not failed):
-            while waiting and not failed and len(running) < jobs:
-                n = waiting.pop(0)
-                if jobs == 1:
-                    print(f'[{len(took) + 1}/{len(tables)}] table {n}{left()}', flush=True)
-                log = tempfile.TemporaryFile() if jobs > 1 else None
-                child = subprocess.Popen(command + [str(n)], env=env, stdout=log, stderr=log)
-                running[n] = child, log, time.monotonic()
-            time.sleep(0.1)
-            for n, (child, log, since) in list(running.items()):
-                if child.poll() is None:
-                    continue
-                del running[n]
-                took.append(time.monotonic() - since)
-                if child.returncode:
-                    failed.append(n)
-                if log:
-                    log.seek(0)
-                    text = log.read().decode('utf-8', 'replace').replace('\r\n', '\n')
-                    coding = sys.stdout.encoding or 'utf-8'         # which may not hold every letter of a path
-                    print(f'[{len(took)}/{len(tables)}] table {n} {how(child.returncode) if child.returncode else "done" + left()}')
-                    print(text.encode(coding, 'replace').decode(coding), end='', flush=True)
-                    log.close()
-                elif child.returncode:
-                    print(f'table {n} {how(child.returncode)}', flush=True)
-    finally:
-        for child, _, _ in running.values():            # Ctrl+C, or an error here
-            child.terminate()
-        for child, _, _ in running.values():
-            child.wait()
-        for s in caught:
-            signal.signal(s, signal.SIG_DFL)
+    with ended_cleanly():
+        try:
+            while running or (waiting and not failed):
+                while waiting and not failed and len(running) < jobs:
+                    n = waiting.pop(0)
+                    if jobs == 1:
+                        print(f'[{len(took) + 1}/{len(tables)}] table {n}{left()}', flush=True)
+                    log = tempfile.TemporaryFile() if jobs > 1 else None
+                    child = subprocess.Popen(command + [str(n)], env=env, stdout=log, stderr=log)
+                    running[n] = child, log, time.monotonic()
+                time.sleep(0.1)
+                for n, (child, log, since) in list(running.items()):
+                    if child.poll() is None:
+                        continue
+                    del running[n]
+                    took.append(time.monotonic() - since)
+                    if child.returncode:
+                        failed.append(n)
+                    if log:
+                        log.seek(0)
+                        text = log.read().decode('utf-8', 'replace').replace('\r\n', '\n')
+                        coding = sys.stdout.encoding or 'utf-8'         # which may not hold every letter of a path
+                        print(f'[{len(took)}/{len(tables)}] table {n} {how(child.returncode) if child.returncode else done + left()}')
+                        print(text.encode(coding, 'replace').decode(coding), end='', flush=True)
+                        log.close()
+                    elif child.returncode:
+                        print(f'table {n} {how(child.returncode)}', flush=True)
+        finally:
+            for child, _, _ in running.values():            # Ctrl+C, or an error here
+                child.terminate()
+            for child, _, _ in running.values():
+                child.wait()
     if failed:
         rest = f'; not begun: {", ".join(map(str, waiting))}' if waiting else ''
         sys.exit(f'not built: table {", ".join(map(str, sorted(failed)))} (above){rest}')
+
+
+def cpu_can():
+    return bool(importlib.util.find_spec('torch') and importlib.util.find_spec('spandrel') and os.path.exists(MODEL))
+
+
+def no_cpu():
+    """the card was to do it and will not, and nothing is here for the CPU: the exit that says so"""
+    print('there is no torch or model here to upscale on the CPU instead (python3 tools/assets.py gets them; or see '
+          'the top of tools/hd_tables.py)', file=sys.stderr)
+    sys.exit(CARD_FAILED)
+
+
+def graphics_card():
+    """whether the card is to upscale; says why not where its program is there and will not"""
+    if not gpu_upscale.installed():
+        return False
+    try:
+        gpu_upscale.probe()
+    except (gpu_upscale.Failed, OSError) as e:
+        print(f'not upscaling on the graphics card: {e}', flush=True)
+        if not cpu_can():
+            no_cpu()
+        return False
+    return True
+
+
+def build_on_card(command, tables, jobs, out):
+    """The two passes, with the card's one run between them."""
+    def count(each, most):
+        return min(jobs, len(tables)) if jobs else jobs_for(len(tables), each, processors(), free_memory(), most)
+    work = tempfile.mkdtemp(prefix='upscale-', dir=out)
+    try:
+        with ended_cleanly():
+            os.environ[UPSCALE] = 'collect:' + work
+            print("reading the tables' pictures", flush=True)
+            build_tables(command, tables, count(CARD_GB, 16), done='read')
+            then = count(CARD_GB, 16)
+            try:
+                print('upscaling them on the graphics card', flush=True)
+                started = time.monotonic()
+                number = gpu_upscale.upscale(work)
+                print(f'{number} pictures upscaled in {clock(time.monotonic() - started)}', flush=True)
+            except (gpu_upscale.Failed, OSError) as e:
+                print(f'the graphics card failed: {e}', flush=True)
+                shutil.rmtree(os.path.join(work, 'out'), ignore_errors=True)     # none of it is to be used
+                if not cpu_can():
+                    no_cpu()
+                print('upscaling on the CPU instead', flush=True)
+                then = count(UPSCALED_GB, 8)
+            os.environ[UPSCALE] = 'use:' + work
+            print('building the tables', flush=True)
+            build_tables(command, tables, then)
+    finally:
+        os.environ.pop(UPSCALE, None)
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def build_all(command, tables, jobs, scaler, cpu, out, one):
+    """The tables a builder was asked for: here by one(n), or by processes of
+    `command` with a table's number after it (jobs: how many at once, or None)."""
+    if session()[0]:                                    # one of the processes of a pass
+        one(tables[0])
+    elif scaler == 'realesrgan' and not cpu and graphics_card():
+        build_on_card(command, tables, jobs, out)
+    elif len(tables) == 1:
+        one(tables[0])
+    else:
+        jobs = min(jobs, len(tables)) if jobs else jobs_for(
+            len(tables), UPSCALED_GB if scaler == 'realesrgan' else PLAIN_GB, processors(), free_memory())
+        build_tables(command + ['--cpu'], tables, jobs)
 
 
 def main():
@@ -897,9 +1046,8 @@ def main():
             opt[o] = args[i + 1] if i + 1 < len(args) else ''
             del args[i:i + 2]
     scaler, out = opt['--scaler'], opt['--out']
-    animated = '--animated' in args
-    if animated:
-        args.remove('--animated')
+    animated, cpu = '--animated' in args, '--cpu' in args
+    args = [a for a in args if a not in ('--animated', '--cpu')]
     jobs = opt['--jobs']
     if (scaler not in ('realesrgan', 'xbr', 'nearest') or not out or any(not a.isdigit() or not 1 <= int(a) <= 13 for a in args)
             or jobs is not None and (not jobs.isdigit() or not int(jobs))):
@@ -908,13 +1056,8 @@ def main():
         sys.exit(f'no build at {conformance.EXE}: build first (README)')
     os.makedirs(out, exist_ok=True)
     tables = list(dict.fromkeys(int(a) for a in args)) or list(range(1, 14))   # each once: two at once would share files
-    if len(tables) == 1:
-        build(tables[0], scaler, out, animated)
-        return 0
-    jobs = min(int(jobs), len(tables)) if jobs else jobs_for(
-        len(tables), UPSCALED_GB if scaler == 'realesrgan' else PLAIN_GB, processors(), free_memory())
     command = [sys.executable, os.path.abspath(__file__), '--scaler', scaler, '--out', out] + ['--animated'] * animated
-    build_tables(command, tables, jobs)
+    build_all(command, tables, int(jobs) if jobs else None, scaler, cpu, out, lambda n: build(n, scaler, out, animated))
     return 0
 
 

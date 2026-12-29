@@ -4,8 +4,10 @@ table3d.py - a table as a 3D scene, for --3d.
 
     python3 tools/table3d.py                      # all 13: work/3d/tableN.e3d, in the page's own pixels
     python3 tools/table3d.py --scaler realesrgan 1     # work/3d/table1-hd.e3d, what --3d shows with --hd
+    python3 tools/table3d.py --both               # both of those for all 13, in one go
     python3 tools/table3d.py --jobs 1             # one table at a time: several are built side by side
                                                   # (as many as tools/hd_tables.py would, which says how many)
+    python3 tools/table3d.py --scaler realesrgan --cpu   # upscaled on the CPU, not the graphics card (the same file)
 
 Built here, from your copy of the game, once; nothing of it is in the
 repository (work/ is ignored). What it is made from:
@@ -128,17 +130,22 @@ def pieces(m):
 def filled(page, gone):
     """The page with the pixels `gone` taken from the nearest one that is not"""
     out, todo = page.copy(), gone.copy()
-    while todo.any() and not todo.all():                # none to take from: as it was
-        src, have = out.copy(), ~todo
-        for dy, dx in ((0, 1), (0, -1), (1, 0), (-1, 0)):
-            a = np.roll(src, (dy, dx), (0, 1)); h = np.roll(have, (dy, dx), (0, 1))
-            if dy > 0: h[0] = False
-            if dy < 0: h[-1] = False
-            if dx > 0: h[:, 0] = False
-            if dx < 0: h[:, -1] = False
-            take = todo & h
-            out[take] = a[take]
-            todo &= ~take
+    if not todo.any() or todo.all():                    # none to take from: as it was
+        return out
+    H, W = page.shape
+    v, t = out.reshape(-1), todo.reshape(-1)
+    at = np.flatnonzero(t)                              # a ring at a time, from the left, right, above, below
+    while at.size:
+        y, x = np.divmod(at, W)
+        took, val = np.zeros(at.size, bool), np.zeros(at.size, v.dtype)
+        for step, there in ((-1, x > 0), (1, x < W - 1), (-W, y > 0), (W, y < H - 1)):
+            k = np.flatnonzero(there & ~took)
+            k = k[~t[at[k] + step]]
+            val[k] = v[at[k] + step]
+            took[k] = True
+        v[at[took]] = val[took]
+        t[at[took]] = False
+        at = at[~took]
     return out
 
 
@@ -191,12 +198,18 @@ def discs(shape, list_, more=0):
 
 
 def along(shape, a, b, r):
-    """within r of the line a-b"""
-    yy, xx = np.mgrid[:shape[0], :shape[1]] + 0.5
+    """within r of the line a-b (a third number of theirs, a height, counts in its length)"""
     a, b = np.array(a, float), np.array(b, float)
+    m = np.zeros(shape, bool)
+    x0, y0 = (max(0, int(np.floor(v - r)) - 1) for v in np.minimum(a[:2], b[:2]))       # nothing outside this box is
+    x1, y1 = (max(0, min(end, int(np.ceil(v + r)) + 1)) for v, end in zip(np.maximum(a[:2], b[:2]), shape[::-1]))
+    if x1 <= x0 or y1 <= y0:
+        return m
+    yy, xx = np.mgrid[y0:y1, x0:x1] + 0.5
     d = b - a
     t = (((xx - a[0]) * d[0] + (yy - a[1]) * d[1]) / (d @ d)).clip(0, 1)
-    return (xx - a[0] - t * d[0]) ** 2 + (yy - a[1] - t * d[1]) ** 2 <= r * r
+    m[y0:y1, x0:x1] = (xx - a[0] - t * d[0]) ** 2 + (yy - a[1] - t * d[1]) ** 2 <= r * r
+    return m
 
 
 def read_page(page, spec):
@@ -1635,13 +1648,40 @@ def as_drawn(m, spec, floor, pages):
     return same
 
 
-def build(n, scaler, OUT=OUT):
+def textures(n, scaler, tmp, arts, pal, pages, inside, m, spec):
+    """-> S, the scale, and both states' layers as the file has them"""
+    S = 1 if scaler == 'nearest' else hd_tables.N
+    layers, floor = [], arts[0][FLOOR]
+    for state in range(2):
+        for k, layer in enumerate(arts[state]):
+            q = mixed(layer, pal, n, scaler, tmp)
+            if state:                                   # the second state counts only where a lamp is
+                q[~np.repeat(np.repeat(inside, S, 0), S, 1)] = 0
+                if k == FLOOR:                          # its fourth byte: 255 where the floor is the page's own, no part or wire over it
+                    clear = inside & ((floor == pages[0]) | (layer == pages[1]))
+                    q[..., 3] = np.repeat(np.repeat(clear, S, 0), S, 1) * 255
+            elif k == FLOOR:                            # its fourth byte: 255 where there is floor
+                H, W = m['outside'].shape
+                there = np.array(Image.fromarray((~m['outside'] * 255).astype(np.uint8)).resize((W * S, H * S), Image.BICUBIC if S > 1 else 0))
+                yy, xx = (np.mgrid[:H * S, :W * S] + 0.5) / S
+                for x, y, r in spec['holes']:
+                    there = np.minimum(there, ((np.hypot(xx - x, yy - y) - r) * S + 0.5).clip(0, 1) * 255)
+                q[..., 3] = there.astype(np.uint8)
+            layers.append(q)
+    return S, layers
+
+
+def build(n, scalers, OUT=OUT):
+    """Table n's scene, a file for each of `scalers`: all but their textures is worked out once"""
     where = os.path.join(HERE, 'tables3d', f'table{n}.json')
     if not os.path.exists(where):
         sys.exit(f'table {n}: no description of it yet (tools/tables3d/table{n}.json)')
     spec = json.load(open(where))
-    if spec.get('own_pixels') and scaler != 'nearest':   # its palette tricks do not survive an upscale, as with --hd
-        print(f"table {n}: in its own pixels only, which is what --3d --hd then shows")
+    if spec.get('own_pixels') and scalers != ['nearest']:    # its palette tricks do not survive an upscale, as with --hd
+        if not hd_tables.collecting():
+            print(f"table {n}: in its own pixels only, which is what --3d --hd then shows")
+        scalers = [x for x in scalers if x == 'nearest']
+    if not scalers or hd_tables.collecting() and scalers == ['nearest']:
         return
     materials(spec)
     lead_in(spec)
@@ -1697,7 +1737,6 @@ def build(n, scaler, OUT=OUT):
         flat[1][its] = np.where(light[b] < light[a], as_light, b)
     if any(f.get('under') for f in spec['flippers']):
         m['bare'] = bared(n, tmp, spec, pages[0], pages[1], rect, m['plastic'])
-    S = 1 if scaler == 'nearest' else hd_tables.N
     if spec.get('live'):                                # 'live': [x, y, w, h] the game animates and keeps no lamp for:
         rect = np.concatenate([np.array(rect, int), np.array(spec['live'], int)])   # as a lamp's pixels, read as they are
     inside = np.zeros(m['wires'].shape, bool)
@@ -1712,7 +1751,6 @@ def build(n, scaler, OUT=OUT):
         m1['bumpers'] = m1['bumpers'] & ~there
         m1['plastic'] = (m1['plastic'] & ~its) | (MAT['plastic'][flat[1]] & its)
         m.setdefault('comes', []).append((c, grow(there | its, 4), m1['plastic']))
-    layers, look = [], []
     arts = [list(art(page, spec, m1 if state else m, copied(bridged(page, m['wires']), page, spec, m['wires']), flat[0] != flat[1]))
             for state, page in enumerate(flat)]
     for c in spec.get('comes', []):                     # alike in both states, so that neither glows as a lit lamp: the
@@ -1747,23 +1785,10 @@ def build(n, scaler, OUT=OUT):
             drawing = filled(pages[t.get('when', 1)], m['wires'] | ~its)
             for a in arts:
                 a[RAMPS] = np.where(grow(its, 2), drawing, a[RAMPS]).astype(np.uint8)
-    for state, page in enumerate(flat):
-        for k, layer in enumerate(arts[state]):
-            q = mixed(layer, pal, n, scaler, tmp)
-            if state:                                   # the second state counts only where a lamp is
-                q[~np.repeat(np.repeat(inside, S, 0), S, 1)] = 0
-                if k == FLOOR:                          # its fourth byte: 255 where the floor is the page's own, no part or wire over it
-                    clear = inside & ((look[FLOOR] == pages[0]) | (layer == pages[1]))
-                    q[..., 3] = np.repeat(np.repeat(clear, S, 0), S, 1) * 255
-            elif k == FLOOR:                            # its fourth byte: 255 where there is floor
-                H, W = m['outside'].shape
-                there = np.array(Image.fromarray((~m['outside'] * 255).astype(np.uint8)).resize((W * S, H * S), Image.BICUBIC if S > 1 else 0))
-                yy, xx = (np.mgrid[:H * S, :W * S] + 0.5) / S
-                for x, y, r in spec['holes']:
-                    there = np.minimum(there, ((np.hypot(xx - x, yy - y) - r) * S + 0.5).clip(0, 1) * 255)
-                q[..., 3] = there.astype(np.uint8)
-            layers.append(q)
-            look.append(layer)
+    look = [layer for state in arts for layer in state]
+    made = [textures(n, x, tmp, arts, pal, pages, inside, m, spec) for x in scalers]
+    if hd_tables.collecting():                          # the last picture for the card is written down
+        return
     colours = pal.reshape(-1, 3).astype(float) / 255
     for b in spec['bumpers']:                           # its lamp, and how much brighter the game draws it hit
         for k, (x, y, rw, rh) in enumerate(rect):
@@ -1789,14 +1814,18 @@ def build(n, scaler, OUT=OUT):
     Image.fromarray(np.concatenate([read, np.repeat((ao * 255).astype(np.uint8)[..., None], 3, 2)] + [pal[x] for x in look], 1)).resize(
         (320 * (2 + len(look)) * 2, read.shape[0] * 2), 0).save(os.path.join(OUT, f'table{n}-read.png'))
     Image.fromarray((as_drawn(m, spec, (look[0], look[LAYERS]), pages) * 255).astype(np.uint8)).save(os.path.join(tmp, 'as-drawn.png'))   # tools/conformance.py
-    path = os.path.join(OUT, f'table{n}{"-hd" if S > 1 else ""}.e3d')
-    write(path, n, S, spec, pages, layers, ao, rect, shape, paths)
-    print(f'table {n}: {path}, {os.path.getsize(path) / 1e6:.1f} MB, {sum(len(f) for x in shape.values() for f in x.f)} triangles; '
-          f'{outline_error(m) * 100:.1f}% of the solid pixels over a pixel outside the plastic')
+    off = outline_error(m)
+    for S, layers in made:
+        path = os.path.join(OUT, f'table{n}{"-hd" if S > 1 else ""}.e3d')
+        write(path, n, S, spec, pages, layers, ao, rect, shape, paths)
+        print(f'table {n}: {path}, {os.path.getsize(path) / 1e6:.1f} MB, {sum(len(f) for x in shape.values() for f in x.f)} triangles; '
+              f'{off * 100:.1f}% of the solid pixels over a pixel outside the plastic')
 
 
 def main():
     args = sys.argv[1:]
+    cpu, both = '--cpu' in args, '--both' in args
+    args = [a for a in args if a not in ('--cpu', '--both')]
     opt = {'--scaler': 'nearest', '--out': OUT, '--jobs': None}
     for o in opt:
         if o in args:
@@ -1812,14 +1841,12 @@ def main():
         sys.exit(f'no build at {conformance.EXE}: build first (README)')
     os.makedirs(opt['--out'], exist_ok=True)
     tables = list(dict.fromkeys(int(a) for a in args))  # each once: two at once would share files
-    if len(tables) == 1:
-        build(tables[0], opt['--scaler'], opt['--out'])
-        return
-    jobs = min(int(jobs), len(tables)) if jobs else hd_tables.jobs_for(
-        len(tables), hd_tables.UPSCALED_GB if opt['--scaler'] == 'realesrgan' else hd_tables.PLAIN_GB,
-        hd_tables.processors(), hd_tables.free_memory())
-    command = [sys.executable, os.path.abspath(__file__), '--scaler', opt['--scaler'], '--out', opt['--out']]
-    hd_tables.build_tables(command, tables, jobs)
+    scalers = [opt['--scaler']]
+    if both:                                            # the own-pixel scene and the upscaled one, in one go
+        scalers = ['nearest', 'realesrgan' if opt['--scaler'] == 'nearest' else opt['--scaler']]
+    command = [sys.executable, os.path.abspath(__file__), '--scaler', opt['--scaler'], '--out', opt['--out']] + ['--both'] * both
+    hd_tables.build_all(command, tables, int(jobs) if jobs else None, scalers[-1], cpu, opt['--out'],
+                        lambda n: build(n, scalers, opt['--out']))
 
 
 if __name__ == '__main__':

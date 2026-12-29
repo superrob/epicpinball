@@ -387,12 +387,19 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 - **HD and 3D tables build faster.** Several are built side by side, by
-  `tools/hd_tables.py`, `tools/table3d.py` and so by Setup: one for every two
-  processor threads, 8 at most, fewer where memory is short (2.5 GB each when
-  upscaled). `--jobs N`, on those two and on `tools/assets.py`, says how
-  many. And fitting a table's pictures to its palette takes a few seconds where
-  it took 8 to 20. The files built are the same, but for a few pixels of a ball
-  or a plunger in some HD tables, a shade different.
+  `tools/hd_tables.py`, `tools/table3d.py` and so by Setup, as many as the
+  processors and the memory hold; `--jobs N`, on those two and on
+  `tools/assets.py`, says how many. Fitting a table's pictures to its palette
+  takes a few seconds where it took 8 to 20, and two slow steps of the 3D
+  geometry are quicker. `tools/table3d.py --both`, which Setup uses, makes a
+  table's own-pixel and upscaled scenes at once, their shapes worked out once.
+  On the CPU the files built are the same as before, but for a few pixels of a
+  ball or a plunger in some HD tables, a shade different.
+- **Upscaling on the graphics card** (Linux, x86-64): Real-ESRGAN's own Vulkan
+  program does every table's pictures in one run (`tools/gpu_upscale.py`; Setup
+  fetches it, 47 MB, and then needs no PyTorch). Its pictures differ very
+  slightly from the CPU's. Where the card will not do it, or with `--cpu`, the
+  CPU does, as before.
 - **Screenshots are PNG**, not BMP: PrtSc (`screenshots/epic-NNN.png`),
   `--shot`, `--shot-at` and the files beside it, and the settings tool's
   `--shot`. Lossless, and several times smaller, so what the HD and 3D builds
