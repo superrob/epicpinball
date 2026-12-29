@@ -59,7 +59,7 @@ second, and each change would redraw and upload the whole HD page (3 to
 builds its page all the same.
 
 Real-ESRGAN runs on the graphics card where tools/gpu_upscale.py's program is
-there and works (Linux): the builders then need only numpy and Pillow. All the
+there and works: the builders then need only numpy and Pillow. All the
 tables' pictures are read first, upscaled in one run, and the tables built from
 them. Where the card fails, or with --cpu, it runs on the CPU, which needs a
 Python with torch and spandrel, and the model:

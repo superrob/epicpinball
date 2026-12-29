@@ -11,9 +11,9 @@ Setup.cmd run this once the game is built.
 
 What it builds, it builds from your copy, into work/ (docs/remaster.md, "HD
 tables" and "The backbox"; docs/3d.md). The Python packages it needs go into
-work/hd/venv. Upscaling is done on the graphics card where it can be (Linux;
-Real-ESRGAN's Vulkan program, 47 MB, into work/hd/ncnn/: tools/gpu_upscale.py),
-else on the CPU, with PyTorch in the venv and the model in work/hd/. Nothing is
+work/hd/venv. Upscaling is done on the graphics card where it can be
+(Real-ESRGAN's Vulkan program, about 50 MB, into work/hd/ncnn/:
+tools/gpu_upscale.py), else on the CPU, with PyTorch in the venv and the model in work/hd/. Nothing is
 installed outside this folder. The backbox art also needs librsvg's rsvg-convert, which
 it does not install: without it, it says how to.
 With no terminal to ask at, it builds nothing.

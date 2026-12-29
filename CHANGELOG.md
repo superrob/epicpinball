@@ -395,9 +395,10 @@ All notable changes to this project are documented here. The format follows
   table's own-pixel and upscaled scenes at once, their shapes worked out once.
   On the CPU the files built are the same as before, but for a few pixels of a
   ball or a plunger in some HD tables, a shade different.
-- **Upscaling on the graphics card** (Linux, x86-64): Real-ESRGAN's own Vulkan
-  program does every table's pictures in one run (`tools/gpu_upscale.py`; Setup
-  fetches it, 47 MB, and then needs no PyTorch). Its pictures differ very
+- **Upscaling on the graphics card** (Linux, Windows and macOS): Real-ESRGAN's
+  own Vulkan program does every table's pictures in one run
+  (`tools/gpu_upscale.py`; Setup fetches it, about 50 MB, and then needs no
+  PyTorch). Tried on Linux, the Windows program under Wine, on macOS not yet. Its pictures differ very
   slightly from the CPU's. Where the card will not do it, or with `--cpu`, the
   CPU does, as before.
 - **Screenshots are PNG**, not BMP: PrtSc (`screenshots/epic-NNN.png`),

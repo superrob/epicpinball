@@ -4,15 +4,16 @@ gpu_upscale.py - Real-ESRGAN on the graphics card, for tools/hd_tables.py and
 tools/table3d.py: its authors' own Vulkan program, realesrgan-ncnn-vulkan, with
 the same anime model. It upscales every table's pictures in one run.
 
-    python3 tools/gpu_upscale.py            # fetch it (47 MB) and try it
+    python3 tools/gpu_upscale.py            # fetch it (about 50 MB) and try it
     python3 tools/gpu_upscale.py --probe    # only try the one that is there
 
 It goes into work/hd/ncnn/, where the builders look for it (tools/assets.py,
 and so Setup, fetches it for them). Without it, or where it does not work, they
-upscale on the CPU. Linux on x86-64 only: the other releases of it have not been
-tried. The download is checked by its SHA-256, and only the program and the
-model are taken out of it. (The program: MIT; the model: BSD 3-Clause, both
-Xintao Wang.)
+upscale on the CPU. There is one for Linux and Windows on x86-64 and one for
+macOS (Intel and Apple): tried on Linux, the Windows one only under Wine, the
+macOS one not at all. The download is checked by its SHA-256, and only the
+program, what it loads and the model are taken out of it. (The program: MIT;
+the model: BSD 3-Clause, both Xintao Wang.)
 
 The pictures differ a little from the CPU's: under one pixel in 500 clearly,
 in what the builders make of them.
@@ -21,6 +22,7 @@ import hashlib
 import io
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -33,16 +35,23 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOME = os.path.join(ROOT, 'work', 'hd', 'ncnn')
 MODEL = 'realesrgan-x4plus-anime'
 N, EDGE = 4, 8                          # the scale; the pixels repeated round a picture, as hd_tables.realesrgan does
-# (system, machine) -> the release's archive, its SHA-256, the program in it
+_URL = 'https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-'
+_MAC = (_URL + 'macos.zip', 'e0ad05580abfeb25f8d8fb55aaf7bedf552c375b5b4d9bd3c8d59764d2cc333a', 'realesrgan-ncnn-vulkan', ())
+# (system, machine) -> the release's archive, its SHA-256, the program in it, what it loads from beside it
 RELEASES = {
-    ('linux', 'x86_64'): ('https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/'
-                          'realesrgan-ncnn-vulkan-20220424-ubuntu.zip',
-                          'e5aa6eb131234b87c0c51f82b89390f5e3e642b7b70f2b9bbe95b6a285a40c96',
-                          'realesrgan-ncnn-vulkan'),
+    ('linux', 'x86_64'): (_URL + 'ubuntu.zip', 'e5aa6eb131234b87c0c51f82b89390f5e3e642b7b70f2b9bbe95b6a285a40c96',
+                          'realesrgan-ncnn-vulkan', ()),
+    ('win32', 'AMD64'): (_URL + 'windows.zip', 'abc02804e17982a3be33675e4d471e91ea374e65b70167abc09e31acb412802d',
+                         'realesrgan-ncnn-vulkan.exe', ('vcomp140.dll',)),
+    ('darwin', 'arm64'): _MAC,
+    ('darwin', 'x86_64'): _MAC,
 }
 # The program's settings: the tile is what its memory goes by. First as much as it sees fit, then as little
 TRIES = (['-t', '0', '-j', '4:1:4'], ['-t', '64', '-j', '1:1:1'])
 PROBE_SECONDS = 12                      # a page that takes longer is no gain on the CPU
+# The program's own words for what went wrong, which it may say and still end well. Drivers warn of "failed"
+# this and that when all is well: those are not looked for
+FAILURE = re.compile(r'\bvk[A-Z]\w* failed|(de|en)code image .* failed')
 
 
 class Failed(Exception):
@@ -50,14 +59,14 @@ class Failed(Exception):
 
 
 def release():
-    """(url, sha256, program) for this machine, or None where there is none"""
+    """(url, sha256, program, libraries) for this machine, or None where there is none"""
     return RELEASES.get((sys.platform, platform.machine()))
 
 
 def files():
-    """the program and the model, as they are named in the archive; the program last"""
+    """the model, the libraries and the program, as they are named in the archive; the program last"""
     r = release()
-    return [f'models/{MODEL}.bin', f'models/{MODEL}.param', r[2]] if r else []
+    return [f'models/{MODEL}.bin', f'models/{MODEL}.param', *r[3], r[2]] if r else []
 
 
 def installed():
@@ -70,8 +79,8 @@ def fetch(url):
 
 
 def install(download=fetch):
-    """Fetch the archive and take the program and the model out of it."""
-    url, sha, program = release()
+    """Fetch the archive and take files() out of it."""
+    url, sha, program, _ = release()
     data = download(url)
     if hashlib.sha256(data).hexdigest() != sha:
         raise Failed('the program downloaded is not the one expected; not kept')
@@ -140,6 +149,9 @@ def run(work, settings, seconds):
     os.makedirs(made)
     command = [os.path.join(HOME, release()[2]), '-m', os.path.join(HOME, 'models'), '-n', MODEL,
                '-i', given, '-o', made, *settings]
+    if os.name == 'nt':                                 # no vulkan-1.dll (no driver for it): an exit code, not a box
+        import ctypes                                   # that waits for a click; the program inherits this
+        ctypes.windll.kernel32.SetErrorMode(0x0001 | 0x0002)    # SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX
     try:
         done = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=seconds)
     except subprocess.TimeoutExpired:
@@ -147,9 +159,12 @@ def run(work, settings, seconds):
     except OSError as e:
         raise Failed(f'the program cannot be started ({e.strerror})') from None
     log = done.stderr.decode('utf-8', 'replace')
-    said = next((line.strip() for line in log.splitlines() if 'failed' in line.lower() or 'error' in line.lower()), '')
-    if done.returncode or said:
-        raise Failed(said or f'the program ended with {done.returncode}')
+    said = next((line.strip() for line in log.splitlines() if FAILURE.search(line)), '')
+    if said:
+        raise Failed(said)
+    if done.returncode:
+        last = (log.strip().splitlines() or [''])[-1].strip()
+        raise Failed(f'the program ended with {done.returncode}' + (f': {last}' if last else ''))
     # the devices it lists ("[0 name]  ...") when all of them are the CPU in disguise
     names = {line[1:line.index(']')].split(' ', 1)[-1] for line in log.splitlines() if line.startswith('[') and ']' in line}
     if names and all(any(s in n.lower() for s in ('llvmpipe', 'swiftshader', 'softpipe')) for n in names):
@@ -210,7 +225,7 @@ def main():
         if not sys.argv[1:] and not installed():
             if not release():
                 raise Failed('there is no program of it for this system')
-            print('fetching it (47 MB)', flush=True)
+            print('fetching it (about 50 MB)', flush=True)
             install()
         probe()
     except (Failed, OSError) as e:
